@@ -550,7 +550,7 @@ function qtyText(price) {
   const note = price.extraMode === "promo"
     ? "Промокод действует на все eSIM в заказе: " + RU(price.extraUnit) + " ₽ за каждую."
     : "Каждая следующая eSIM −" + (price.extraPct || 10) + " %: " + RU(price.extraUnit) + " ₽.";
-  if (q <= 1) return "\n👥 Не один? " + note + "\n";
+  if (q <= 1) return "\n👥 Не одни? " + note + "\n";
   return "\n👥 <b>eSIM в заказе: " + q + "</b>\nПервая — " + RU(price.total) + " ₽, ещё " + (q - 1) + " × " + RU(price.extraUnit) + " ₽" +
     (price.extraMode === "promo" ? " (по промокоду)" : " (−" + (price.extraPct || 10) + " %)") + "\nК оплате: <b>" + RU(price.grandTotal) + " ₽</b>\n";
 }

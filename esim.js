@@ -1154,6 +1154,7 @@ function tsimRefPrice(item, rate) {
 // ни при каких скидках. Раньше у MobiMatter считалось без налога, и промокод
 // мог увести продажу в ноль по факту.
 function costFor(item, rate) { return tsimCostRub(item.costUsd, rate); }
+let _mmRefreshing = null;
 async function getMmCatalog(force) {
   const cached = loadCatalogFile();
   if (!provider.ready()) return { ts: Date.now(), source: "demo", products: DEMO_PRODUCTS, addons: [] };
@@ -1161,6 +1162,12 @@ async function getMmCatalog(force) {
   // кэш без ipBreakout (до 15.09.2026) тоже старый формат
   const fresh = cached && cached.products && cached.products[0] && ("ipBreakout" in cached.products[0]);
   if (!force && cached && fresh && cached.source === provider.name && Array.isArray(cached.addons) && Date.now() - cached.ts < CATALOG_TTL_MS) return cached;
+  // 29.11.2026: устаревший (до суток) каталог отдаём сразу, а обновляем в фоне — страница eSIM ждала живой
+  // запрос к поставщику и раз в 6 часов у кого-то грузилась 30 с
+  if (!force && cached && fresh && cached.source === provider.name && Array.isArray(cached.addons) && Date.now() - cached.ts < 4 * CATALOG_TTL_MS) {
+    if (!_mmRefreshing) _mmRefreshing = getMmCatalog(true).catch(() => null).finally(() => { _mmRefreshing = null; });
+    return cached;
+  }
   try {
     const { products, addons } = await provider.fetchProducts();
     if (products.length) { _catalog = { ts: Date.now(), source: provider.name, products, addons }; writeJson(CATALOG_FILE, _catalog); return _catalog; }
@@ -1547,6 +1554,91 @@ function esimsOfPhone(phone) {
            "&t=" + signOrder(o.parentOrderId || o.mmOrderId),
     }));
 }
+// ── Пакет по-русски для кабинета и страницы eSIM (28.11.2026, Андрей: «Japan Unlimited 15 Days»
+// людям не нужно — «Япония · безлимит · 15 дней» и флаг страны) ──
+const RU_ISO = { US: "США", GB: "Великобритания", AE: "ОАЭ", KR: "Южная Корея", CZ: "Чехия", "US-HI": "Гавайи", KT: "Северный Кипр",
+  HK: "Гонконг", MO: "Макао", ZA: "ЮАР", TW: "Тайвань" };
+// английские названия стран из заголовков поставщиков → ISO (для снятых с витрины пакетов и мультистрановых заголовков)
+const EN_ALIAS = { usa: "US", "united states": "US", uk: "GB", "united kingdom": "GB", uae: "AE", turkey: "TR", "south korea": "KR", korea: "KR",
+  "czech republic": "CZ", czechia: "CZ", russia: "RU", vietnam: "VN", "hong kong": "HK", macau: "MO", macao: "MO", taiwan: "TW" };
+let _enIso = null;
+function enIsoMap() {
+  if (_enIso) return _enIso;
+  _enIso = Object.assign({}, EN_ALIAS);
+  try {
+    const en = new Intl.DisplayNames(["en"], { type: "region" });
+    for (let i = 65; i <= 90; i++) for (let j = 65; j <= 90; j++) {
+      const c = String.fromCharCode(i, j); let n = ""; try { n = en.of(c); } catch (_) {}
+      if (n && n !== c && !/unknown/i.test(n)) _enIso[n.toLowerCase()] = _enIso[n.toLowerCase()] || c;
+    }
+  } catch (_) {}
+  return _enIso;
+}
+// все страны, названные в заголовке, по порядку: «China Korea Japan» → CN, KR, JP
+function isoFromTitle(t) {
+  const m = enIsoMap(), low = " " + String(t || "").toLowerCase().replace(/[^a-z ]+/g, " ") + " ", hits = [];
+  Object.keys(m).sort((a, b) => b.length - a.length).forEach((n) => {
+    const i = low.indexOf(" " + n + " ");
+    if (i >= 0 && !hits.some((h) => i >= h.i && i < h.i + h.n.length + 1)) hits.push({ i, n, c: m[n] });
+  });
+  return hits.sort((a, b) => a.i - b.i).map((h) => h.c).filter((c, k, a) => a.indexOf(c) === k);
+}
+let _ruDn = null; try { _ruDn = new Intl.DisplayNames(["ru"], { type: "region" }); } catch (_) {}
+function ruCountry(iso) { iso = String(iso || "").toUpperCase(); if (RU_ISO[iso]) return RU_ISO[iso]; try { return (_ruDn && _ruDn.of(iso)) || iso; } catch (_) { return iso; } }
+const RU_REGIONS = [[/greater china|china.*(hong|taiwan|macau)/i, "Китай, Гонконг, Макао, Тайвань", "CN"], [/europe|\bEU\b/i, "Европа"], [/balkan/i, "Балканы"],
+  [/middle east|gulf|gcc/i, "Ближний Восток"], [/north america/i, "Северная Америка"], [/latin|south america/i, "Латинская Америка"],
+  [/caribbean/i, "Карибы"], [/africa/i, "Африка"], [/oceania|australia.*new zealand/i, "Австралия и Океания"], [/asia/i, "Азия"], [/global|world/i, "Весь мир"]];
+function ruPlural(n, f) { n = Math.abs(n) % 100; const m = n % 10; return n > 10 && n < 20 ? f[2] : m > 1 && m < 5 ? f[1] : m === 1 ? f[0] : f[2]; }
+// p — пакет каталога (может не найтись: старый или снятый) → { cc, name, text }
+function planRu(p, label) {
+  p = p || {};
+  const title = String(p.title || label || "");
+  const cc0 = (p.countries || []).filter(Boolean);
+  const cc = cc0.filter((c) => !(c.indexOf("-") > 0 && cc0.indexOf(c.split("-")[0]) >= 0));   // США + Гавайи = США
+  let name = "", flagCc = null;
+  const reg = RU_REGIONS.find((x) => x[0].test(title)), named = isoFromTitle(title.replace(/^eSIM\s+/i, ""));
+  if (/\btest\b/i.test(title)) name = "Тестовая eSIM";
+  else if (cc.length === 1) { name = ruCountry(cc[0]); flagCc = cc[0]; }
+  else if (reg) { name = reg[1]; flagCc = reg[2] || null; }
+  else if (named.length) { name = named.map(ruCountry).join(", "); flagCc = named.length === 1 ? named[0] : null; }
+  else if (cc.length > 1) name = cc.length + " " + ruPlural(cc.length, ["страна", "страны", "стран"]);
+  if (!name) { const m = title.match(/^(?:eSIM\s+)?([A-Za-z][A-Za-z .&'-]*?)\s+(?:\d|Unlimited)/); name = m ? m[1] : title.split(" · ")[0].replace(/^eSIM\s*/, ""); }
+  const gb = Number(p.dataGb) || 0, days = Number(p.days) || 0;
+  const data = p.unlimited ? "безлимит" : gb ? (String(Math.round(gb * 10) / 10).replace(".", ",") + " ГБ" + (p.daily ? " в день" : "")) : "";
+  const tail = String(label || "").split(" · ").slice(1)   // в старых заказах объём и срок уже по-русски в label
+    .filter((x) => !/^замена$/i.test(x)).map((x) => x.replace(/^(\d+)\s*дн\.?$/, (m0, n) => n + " " + ruPlural(+n, ["день", "дня", "дней"])));
+  const parts = [name].concat(data || days ? [data, days ? days + " " + ruPlural(days, ["день", "дня", "дней"]) : ""] : tail).filter(Boolean);
+  return { cc: flagCc, name, text: parts.join(" · ") };
+}
+// Срок действия, замеченный при открытии страницы eSIM: по нему список в кабинете пишет «истекла»
+const EXPIRY_FILE = path.join(DIR, "esim-expiry.json");
+function noteExpiry(orderId, usage) {
+  if (!orderId || !usage || !Array.isArray(usage.packages)) return;
+  const all = readJson(EXPIRY_FILE, {});
+  const ex = usage.expired ? (usage.expiredAt || new Date().toISOString()) : null;
+  const ends = usage.packages.map((x) => x.expiresAt && (x.activatedAt || Number(x.usedMb) > 0) ? x.expiresAt : null).filter(Boolean).sort().slice(-1)[0] || null;
+  const prev = all[orderId] || {};
+  if (prev.expired === !!ex && prev.ends === ends) return;
+  all[orderId] = { expired: !!ex, ends, ts: Date.now() };
+  writeJson(EXPIRY_FILE, all);
+}
+function expiredOf(orderId, exp) {
+  const x = (exp || {})[orderId];
+  return !!(x && (x.expired || (x.ends && new Date(x.ends).getTime() <= Date.now())));
+}
+// Пункты списка кабинета (esimsOf/esimsOfPhone) дополняем: пакет по-русски, флаг, «истекла»
+function catalogNow() {   // сохранённые каталоги всех поставщиков, мгновенно (для названий — свежесть не важна)
+  return { products: [].concat(((loadCatalogFile() || {}).products) || [], ((loadEaCatalog() || {}).products) || [], ((loadTsimCatalog() || {}).products) || []) };
+}
+function enrichList(list, cat) {
+  const orders = readJson(ORDERS_FILE, []), exp = readJson(EXPIRY_FILE, {});
+  return list.map((it) => {
+    const id = decodeURIComponent(((String(it.url || "").match(/[?&]o=([^&]+)/) || [])[1]) || "");
+    const o = orders.find((x) => x.mmOrderId === id && !x.parentOrderId) || {};
+    const r = planRu(((cat && cat.products) || []).find((x) => x.id === o.productId), o.label || it.label);
+    return Object.assign({}, it, { plan: r.text, cc: r.cc, expired: expiredOf(id, exp) });
+  });
+}
 function esimsOf(email) {
   return readJson(ORDERS_FILE, [])
     .filter((o) => o.email === email && o.status === "done" && o.mmOrderId)
@@ -1763,7 +1855,7 @@ function mount(app, opts) {
   });
 
   // Данные eSIM клиента: заказ (QR/LPA) + живой остаток + совместимые топапы в ₽
-  // «Путешествуете не один?» на странице eSIM: свой промокод покупателя и ссылка (22.11.2026)
+  // «Путешествуете не одни?» на странице eSIM: свой промокод покупателя и ссылка (22.11.2026)
   const refOf = (owner, req) => {
     const c = owner ? getCustomer(owner, false) : null;
     if (!c || !c.refCode) return null;
@@ -1778,17 +1870,22 @@ function mount(app, opts) {
       const who = isEaId(o) ? esimaccess : tsim;
       try {
         const rate = await usdRate();
-        const [view, usage, topups] = await Promise.all([
+        const [view, usage, topups, cat] = await Promise.all([
           who.getOrderView(o), who.getUsage(o).catch(() => null),
           isEaId(o) ? esimaccess.listTopups(o, rate).catch(() => []) : [],
+          catalogNow(),
         ]);
         const owner = emailOfProviderOrder(o);
+        markExpiry(usage); noteExpiry(o, usage);
+        const first0 = readJson(ORDERS_FILE, []).find((x) => x.mmOrderId === o && !x.parentOrderId) || {};
+        const plan0 = planRu(((cat && cat.products) || []).find((x) => x.id === first0.productId), first0.label || view.title);
         if (owner) setSession(res, owner);
         return res.json({
           success: true, pay: tbank.ready(), you: owner || readSession(req),
           conv: convPayload(orderByProviderId(o)), seat: seatOf(o), acc: owner ? { e: owner, t: signEmail(owner) } : null, ref: refOf(owner, req),
           order: { id: o, state: "Completed", title: view.title, operator: publicOperator(view.operator), qrDataUrl: view.qrDataUrl,
-            lpa: view.lpa, activationCode: view.activationCode, smdp: view.smdp, apn: view.apn, iccid: view.iccid },
+            lpa: view.lpa, activationCode: view.activationCode, smdp: view.smdp, apn: view.apn, iccid: view.iccid,
+            plan: plan0.text, cc: plan0.cc },
           usage: markExpiry(usage), topups: (usage && usage.expired) ? [] : topups,
         });
       } catch (e) {
@@ -1837,6 +1934,8 @@ function mount(app, opts) {
         .slice(0, 8);
       const owner = emailOfProviderOrder(o);
       if (owner) setSession(res, owner);
+      markExpiry(usage); noteExpiry(o, usage);
+      const plan1 = planRu(base.id ? base : null, first.label || li.title);
       res.json({
         success: true, pay: tbank.ready(), you: owner || readSession(req), seat: seatOf(o),
         acc: owner ? { e: owner, t: signEmail(owner) } : null, ref: refOf(owner, req),
@@ -1845,6 +1944,7 @@ function mount(app, opts) {
           qrDataUrl: det.QR_CODE || null, lpa: det.LOCAL_PROFILE_ASSISTANT || null,
           activationCode: det.ACTIVATION_CODE || null, smdp: det.SMDP_ADDRESS || null,
           apn: det.ACCESS_POINT_NAME || null, iccid: det.ICCID || null,
+          plan: plan1.text, cc: plan1.cc,
         },
         usage: markExpiry(usage), topups: (usage && usage.expired) ? [] : topups,
       });
@@ -2075,7 +2175,7 @@ function mount(app, opts) {
       P("<b style=\"color:#3d2e0c\">QR срабатывает один раз:</b> ставьте eSIM сразу на телефон, с которым поедете, лучше дома по Wi-Fi.", "margin:0 0 6px") +
       P("В поездке включите «Роуминг данных» для линии eSIM.") + "</div>";
     // VOYO mobile на экране телефона: одна строка под устройство, с которого купили (обе, если не знаем)
-    const homeIos = "iPhone, Safari: ≡ слева от адреса внизу → «Поделиться» → «На экран „Домой“» → «Добавить»";
+    const homeIos = "iPhone, Safari: «Поделиться» внизу (не видно? ≡ или ••• у адреса) → «На экран „Домой“» → «Добавить»";
     const homeAnd = "Android, Chrome: ⋮ справа вверху → «Добавить на главный экран» → «Установить»";
     const homeLines = order.os === "ios" ? [homeIos] : order.os === "android" ? [homeAnd] : [homeIos, homeAnd];
     const homeHtml = '<div style="margin:0 0 14px;padding:14px 16px;background:#eef7f2;border:1px solid #cfe6d8;border-radius:16px">' +
@@ -2087,7 +2187,7 @@ function mount(app, opts) {
     const refLink = refCode ? REF_SITE + "/?ref=" + refCode : "";
     const refHtml = refCode
       ? '<div style="margin:0 0 18px;padding:14px 16px;background:#f3f8fb;border:1px solid #dfeaf2;border-radius:16px">' +
-        '<p style="font-size:15px;font-weight:700;margin:0 0 4px">Путешествуете не один?</p>' +
+        '<p style="font-size:15px;font-weight:700;margin:0 0 4px">Путешествуете не одни?</p>' +
         '<p style="font-size:13.5px;line-height:1.55;color:#3a4356;margin:0 0 10px">Другу −' + REF_BONUS_RUB + ' ₽ на первую eSIM, вам +' + REF_BONUS_RUB + ' ₽ на баланс после его оплаты.</p>' +
         '<p style="margin:0 0 6px"><span style="display:inline-block;font-family:SFMono-Regular,Consolas,monospace;font-size:18px;' +
         'font-weight:700;letter-spacing:.12em;background:#fff;border:1px solid #e0e9f2;border-radius:10px;padding:7px 14px">' + refCode + '</span></p>' +
@@ -2115,7 +2215,7 @@ function mount(app, opts) {
         "\n\n• QR срабатывает один раз: ставьте eSIM сразу на телефон, с которым поедете, лучше дома по Wi-Fi.\n• В поездке включите «Роуминг данных» для линии eSIM." +
         (tipsCN ? "\n\n" + CHINA_TIPS_TEXT : "") +
         "\n\nДобавьте VOYO mobile на экран телефона: откройте кабинет на телефоне, " + acc + "\n" + homeLines.join("\n") +
-        (refCode ? "\n\nПутешествуете не один? Ваш промокод для друзей: " + refCode + " (другу −" + REF_BONUS_RUB + " ₽ на первую eSIM, вам +" +
+        (refCode ? "\n\nПутешествуете не одни? Ваш промокод для друзей: " + refCode + " (другу −" + REF_BONUS_RUB + " ₽ на первую eSIM, вам +" +
           REF_BONUS_RUB + " ₽ на баланс). Ссылка: " + refLink : ""),
     };
   }
@@ -4098,9 +4198,10 @@ function mount(app, opts) {
     }
 
     // Куплено в боте на этот номер — показываем и без почты
+    const cat = catalogNow();
     const byPhone = lk ? esimsOfPhone(lk.phone) : [];
     if (!email) {
-      if (lk) return res.json({ success: true, lk: true, email: null, esims: byPhone, balanceRub: 0 });
+      if (lk) return res.json({ success: true, lk: true, email: null, esims: enrichList(byPhone, cat), balanceRub: 0 });
       return res.status(403).json({ success: false });
     }
     const c = getCustomer(email, true);
@@ -4109,7 +4210,7 @@ function mount(app, opts) {
     extra.forEach((e) => { list = list.concat(esimsOf(e)); });
     list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     res.json({
-      success: true, email, t: signEmail(email), esims: list, lk: !!lk,
+      success: true, email, t: signEmail(email), esims: enrichList(list, cat), lk: !!lk,
       balanceRub: c.balanceRub || 0,
       refCode: c.refCode,
       refLink: REF_SITE + "/?ref=" + c.refCode,   // как в письмах (аудит 17.11.2026), а не voyotravel.ru

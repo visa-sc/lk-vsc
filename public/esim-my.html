@@ -179,7 +179,7 @@
   .qrnote li:last-child{margin-bottom:0;}
   .qrnote li::marker{color:#c08a1e;}
   .qrnote li[hidden]{display:none;}
-  /* «Путешествуете не один?»: промокод копируется касанием, ссылка — отправить другу */
+  /* «Путешествуете не одни?»: промокод копируется касанием, ссылка — отправить другу */
   #refPanel[hidden]{display:none;}
   .refcode{-webkit-appearance:none;appearance:none;-webkit-user-select:none;user-select:none;touch-action:manipulation;
     display:flex;flex-direction:column;align-items:center;gap:3px;width:100%;margin-top:12px;font:inherit;cursor:pointer;
@@ -378,6 +378,36 @@
   .hdr a.shop.my{min-height:36px;}
   .nav a.tgl{min-height:36px;min-width:36px;justify-content:center;}
   .refresh{min-height:36px;padding-left:14px;padding-right:14px;}
+  /* ═══ 28.11.2026: крупный шрифт и увеличенный экран (у взрослых) ═══
+     «Обновить» — в одной строке с остатком, а на узком экране только значок;
+     строки продления не ломаются на «+ 1 / ГБ», цена с кнопкой при нехватке места уходят вниз целиком. */
+  /* сетка: остаток и «Обновить» в первой строке, подпись «из … · потрачено …» — во всю ширину под ними */
+  .sim .head{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-items:start;position:relative;z-index:2;}
+  .sim .head .bal{display:contents;}
+  .sim .head .bal .v{grid-column:1;grid-row:1;margin-top:6px;}
+  .sim .head .refresh{grid-column:2;grid-row:1;margin-top:6px;}
+  .sim .head .bal .of{grid-column:1 / -1;grid-row:2;}
+  @media(max-width:360px){
+    .sim .head .refresh .rl{display:none;}
+    .sim .head .refresh{padding:0;width:38px;min-width:38px;justify-content:center;}
+    .sim .bal .v{font-size:52px;}
+  }
+  /* шапка на 320 px (iPhone SE): «Выйти» вылезал за край на 4 px — с 22.11, нашёл аудит 28.11 */
+  @media(max-width:340px){ .hdr{gap:8px!important;} .nav{gap:6px!important;} .nav a.tgl{margin-right:0!important;} .nav a.out{margin-right:0!important;padding:0 2px!important;}
+    .brand .lg{height:13px!important;} .brand .wm{font-size:14px!important;} .hdr a.shop.my{padding:6px 8px!important;} .nav a{font-size:12px!important;} }
+  .tp{flex-wrap:wrap;row-gap:10px;}
+  .tp .l{flex:1 1 auto;}
+  .tp .l .g,.tp .l .d{white-space:nowrap;}
+  .tp .r{margin-left:auto;}
+  @media(max-width:380px){ .tp{padding:12px 12px 12px 14px;gap:8px;} .tp .go{padding:10px 13px;} .tp .p{font-size:16px;} }
+  /* плавное появление блоков страницы */
+  @media(prefers-reduced-motion:no-preference){
+    #main > *{animation:rise .45s cubic-bezier(.2,.8,.2,1) backwards;}
+    #main > *:nth-child(2){animation-delay:.04s} #main > *:nth-child(3){animation-delay:.08s} #main > *:nth-child(4){animation-delay:.12s}
+    #main > *:nth-child(5){animation-delay:.16s} #main > *:nth-child(n+6){animation-delay:.2s}
+    @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+    details.qr[open] > *:not(summary){animation:rise .35s cubic-bezier(.2,.8,.2,1) backwards;}
+  }
 </style>
 <script src="/esim_meta.js"></script>
 </head>
@@ -397,15 +427,15 @@
   <div id="main" style="display:none;">
     <div class="seat" id="seat" hidden></div>
     <div class="sim">
-      <div class="top">
-        <button class="refresh" id="refreshBtn" type="button">
+      <div class="head">
+        <div class="bal">
+          <div class="v" id="balV"></div>
+          <div class="of" id="balOf"></div>
+        </div>
+        <button class="refresh" id="refreshBtn" type="button" aria-label="Обновить">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          Обновить
+          <span class="rl">Обновить</span>
         </button>
-      </div>
-      <div class="bal">
-        <div class="v" id="balV"></div>
-        <div class="of" id="balOf"></div>
       </div>
       <div class="bar"><i id="bar" style="width:0%"></i></div>
       <div class="term" id="term"></div>
@@ -476,7 +506,7 @@
     <div id="a2hsHost"></div>
 
     <div class="panel" id="refPanel" hidden>
-      <h2>Путешествуете не один?</h2>
+      <h2>Путешествуете не одни?</h2>
       <div class="ps" id="refTx" style="margin-bottom:0"></div>
       <button class="refcode" id="refCode" type="button"><b id="refCodeV"></b><small id="refCodeH">нажмите, чтобы скопировать</small></button>
       <button class="reflink" id="refLink" type="button">Отправить ссылку другу</button>
@@ -596,7 +626,8 @@
     }
     // приостановлена: объясняем, что делать (22.11.2026)
     if(!over && u && u.suspended) el("term").textContent = "Оператор приостановил eSIM. Напишите в поддержку, разберёмся.";
-    el("pkInfo").textContent = (o.title||"") + (o.operator ? " · " + o.operator : "");
+    // по-русски с сервера: «Япония · безлимит · 15 дней» (28.11.2026); старый вид — запасной
+    el("pkInfo").textContent = o.plan || ((o.title||"") + (o.operator ? " · " + o.operator : ""));
     // Рекомендации по работе в Китае — только для китайских пакетов
     el("cnTips").hidden = !/china/i.test(o.title || "");
     // QR
@@ -624,16 +655,20 @@
       else if (/Android/i.test(navigator.userAgent)) el("st1").textContent = "Настройки → Подключения → Диспетчер SIM-карт → Добавить eSIM.";
       // установлена: вместо плашки «срабатывает один раз» — пояснение, зачем здесь QR
       if (installed) { el("qrHint").textContent = "eSIM уже установлена. QR ниже на случай переустановки."; el("qrHint").hidden = false; el("qrNote").hidden = true; }
-      if(installed){
+      // render() вызывается и при «Обновить», и при фоновом обновлении — спойлер заводим ОДИН раз,
+      // иначе строки «Показать QR-код ещё раз» множились и QR открывался с третьего нажатия (28.11.2026)
+      if(installed && !(el("qrOpenWrap").parentNode && el("qrOpenWrap").parentNode.tagName === "DETAILS")){
         // установлена — прячем QR под спойлер, чтобы не мешал
         var wrap = el("qrOpenWrap");
         var d = document.createElement("details"); d.className="qr";
         d.innerHTML = '<summary>Показать QR-код ещё раз ›</summary>';
+        // раскрыли — «Скрыть QR-код», свернули — снова «Показать…» (28.11.2026)
+        d.addEventListener("toggle", function(){ d.querySelector("summary").textContent = d.open ? "Скрыть QR-код ‹" : "Показать QR-код ещё раз ›"; });
         wrap.parentNode.insertBefore(d, wrap);
         d.appendChild(wrap);
       }
     }
-    // «Путешествуете не один?»: свой промокод покупателя; на странице eSIM спутника (seat 2+) не показываем
+    // «Путешествуете не одни?»: свой промокод покупателя; на странице eSIM спутника (seat 2+) не показываем
     var rf = j.ref;
     if (rf && rf.code && !(j.seat && j.seat.n > 1)) {
       el("refPanel").hidden = false;

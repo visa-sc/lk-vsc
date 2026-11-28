@@ -30,13 +30,14 @@
     down: '<svg ' + S + '><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>',
     menu: '<svg ' + S + '><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   };
-  // 22.11.2026: в новом Safari (iOS 26) меню — значок ≡ слева от адреса внизу, «Поделиться» внутри него
+  // 28.11.2026: Safari бывает разный — у одних ≡ слева от адреса, у других «Поделиться» сразу на нижней панели
+  // (у мамы Андрея на 16 Pro Max так). Первым шагом — «Поделиться», а где его искать, если не видно, — в подсказке.
+  // Ссылка из Telegram открывается во встроенном окне Safari (внизу значок компаса): там «На экран „Домой“» нет.
   var IOS_SAFARI = { name: "iPhone", app: "Safari", steps: [
-    [ICON.menu, "Нажмите ≡ слева от адреса внизу экрана"],
-    [ICON.share, "Выберите «Поделиться»"],
+    [ICON.share, "Нажмите «Поделиться» внизу экрана"],
     [ICON.addSq, "Пролистайте вниз и выберите «На экран „Домой“»"],
     [ICON.plus, "Нажмите «Добавить»"],
-  ], hint: "Нет значка ≡? Нажмите ••• или значок «Поделиться» внизу экрана и продолжайте со 2-го шага." };
+  ], hint: "Не видно «Поделиться»? Нажмите ≡ или ••• рядом с адресом, он там.<br>Внизу справа значок компаса? Нажмите его: страница откроется в Safari, и повторите." };
   var IOS_BROWSER = { name: "iPhone", app: "Chrome и другие браузеры", steps: [
     [ICON.share, "Нажмите «Поделиться» в адресной строке"],
     [ICON.addSq, "Выберите «На экран „Домой“»"],
@@ -104,7 +105,7 @@
     ".va-blk[open] summary b{transform:rotate(90deg);}" +
     ".va-body{padding:2px 16px 16px;}" +
     ".va-body .va-why{margin:0 0 14px;font-size:13.5px;}" +
-    ".va-btn{display:flex;align-items:center;gap:12px;width:100%;margin:16px 0 0;font:inherit;text-align:left;cursor:pointer;" +
+    ".va-btn{box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;margin:16px 0 0;font:inherit;text-align:left;cursor:pointer;" +
       "background:linear-gradient(135deg,#eaf6ef,#e2f3ea);border:1px solid #c9e8d5;border-radius:18px;padding:13px 16px;color:#14532d;-webkit-tap-highlight-color:transparent;}" +
     ".va-btn:active{transform:scale(.99);}" +
     ".va-btn img{width:36px;height:36px;border-radius:10px;flex:none;box-shadow:0 6px 14px -8px rgba(22,32,46,.6);}" +

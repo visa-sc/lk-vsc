@@ -193,7 +193,40 @@
   /* 22.11.2026: «Выйти», Tg-бот и «i» — удобнее попадать пальцем */
   .hdr a{min-height:36px;display:inline-flex;align-items:center;}
   .hdr a.tgl{justify-content:center;}
+  /* 28.11.2026: логотип — тоже <a>, правило выше растягивало его до 36 px и прижимало к верху; центрируем.
+     Tg-бот и «Выйти» не переносим на вторую строку на узком экране */
+  .hdr a.brand{justify-content:center;}
+  .hnav{flex-wrap:nowrap!important;}
+  @media(max-width:360px){ .hnav{gap:9px!important;} .brand img{height:15px;} .brand .wm2{font-size:16px;} .brandrow{gap:7px;} }
   .binfo{width:30px!important;height:30px!important;font-size:14px!important;}
+  /* ═══ 28.11.2026: список eSIM, код приглашения, окно по центру ═══ */
+  .card.esim{position:relative;overflow:hidden;padding:17px 18px 15px;animation:rise .45s cubic-bezier(.2,.8,.2,1) backwards;}
+  .card.esim .fbg{position:absolute;right:-40px;top:50%;transform:translateY(-50%);font-size:220px;line-height:1;
+    filter:blur(34px) saturate(1.05);opacity:.26;pointer-events:none;z-index:0;}
+  .card.esim > *{position:relative;z-index:1;}
+  .card.esim .t{font-size:16.5px;font-weight:800;letter-spacing:-.015em;}
+  .card.esim .t .fl{margin-right:8px;}
+  .card.esim .row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:13px;}
+  .card.esim .go2{display:inline-flex;align-items:center;min-height:36px;padding:0 15px;border-radius:999px;background:#fff;
+    border:1px solid rgba(15,27,44,.08);box-shadow:0 6px 16px -10px rgba(19,77,117,.45);font-size:13.5px;font-weight:700;color:#134d75;
+    transition:transform .18s ease,box-shadow .18s ease;}
+  .card.esim:hover .go2{transform:translateY(-1px);box-shadow:0 10px 20px -10px rgba(19,77,117,.55);}
+  .card.esim .dt{font-size:12.5px;color:var(--mut);white-space:nowrap;}
+  .card.esim .expl{font-size:13px;color:var(--mut);font-weight:600;}
+  .card.esim.exp .t{color:#5d6b7a;}
+  .card.esim.exp .fbg{opacity:.22;filter:blur(24px) grayscale(.5);}
+  .rcode{font:inherit;font-weight:800;letter-spacing:.06em;color:#fff;background:rgba(255,255,255,.12);cursor:pointer;
+    border:1px dashed rgba(255,255,255,.55);border-radius:9px;padding:3px 9px;margin-left:4px;position:relative;overflow:hidden;}
+  .rcode::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:40%;
+    background:linear-gradient(100deg,rgba(255,255,255,0),rgba(255,255,255,.45),rgba(255,255,255,0));animation:rshine 3.6s ease-in-out infinite;}
+  .rcode.ok{border-style:solid;background:rgba(110,224,170,.3);}
+  .rinv{display:block;margin-top:6px;}
+  @keyframes rshine{0%,62%{left:-60%}100%{left:130%}}
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  @media(prefers-reduced-motion:reduce){.card.esim,.rcode::after{animation:none;}}
+  /* «Как это работает» — всегда по центру экрана, все углы скруглены, закрыть — тап мимо окна или ✕ */
+  .ovl{align-items:center!important;padding:20px!important;}
+  .modal{border-radius:28px!important;animation:pop .22s cubic-bezier(.2,.9,.3,1)!important;}
 </style>
 </head>
 <body>
@@ -201,7 +234,7 @@
 <div class="wrap">
   <div class="hdr">
     <a class="brand" href="/esim"><span class="brandrow"><img src="/voyo-logo.png" alt="VOYO"/><span class="wm2">mobile</span></span></a>
-    <span style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:flex-end"><a class="shop tgl" href="https://t.me/esimvoyo_bot?start=site" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="flex:none"><circle cx="12" cy="12" r="12" fill="#27A6E5"/><path d="M5.4 11.7l11.3-4.4c.5-.2 1 .1.8.9l-1.9 9c-.1.6-.5.8-1 .5l-2.9-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.1-.9z" fill="#fff"/></svg><span class="tgl-l">Оформить в Tg-боте</span><span class="tgl-s">Tg-бот</span></a>
+    <span class="hnav" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;justify-content:flex-end"><a class="shop tgl" href="https://t.me/esimvoyo_bot?start=site" target="_blank" rel="noopener"><svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" style="flex:none"><circle cx="12" cy="12" r="12" fill="#27A6E5"/><path d="M5.4 11.7l11.3-4.4c.5-.2 1 .1.8.9l-1.9 9c-.1.6-.5.8-1 .5l-2.9-2.1-1.4 1.3c-.2.2-.3.3-.6.3l.2-2.9 5.3-4.8c.2-.2 0-.3-.3-.1l-6.6 4.1-2.8-.9c-.6-.2-.6-.6.1-.9z" fill="#fff"/></svg><span class="tgl-l">Оформить в Tg-боте</span><span class="tgl-s">Tg-бот</span></a>
     <a class="shop" id="outLink" href="/esim/logout" style="color:var(--mut);display:none">Выйти</a></span>
   </div>
 
@@ -310,7 +343,7 @@
         el("otherBtn").addEventListener("click", askEmail);
         return;
       }
-      el("outLink").style.display="inline";
+      el("outLink").style.display="inline-flex";   // inline-flex: текст по центру кнопки, в одну линию с Tg-ботом и логотипом (28.11.2026)
       el("who").textContent = j.email;
       // Бонусы и приглашение друзей
       el("bonusBox").style.display = "block";
@@ -318,9 +351,15 @@
       el("bonusS").innerHTML = "Приглашайте друзей — по " + RU(j.refBonus) + " ₽ вам и другу на баланс." +
         (j.balanceRub > 0 ? "<br/>Ваши бонусы спишутся сами со следующей покупки." : "");
       el("refInp").value = (window.VOYO_BRAND === "vsc" && j.refCode) ? "https://voyomobile.ru/vsc?ref=" + j.refCode : (j.refLink || "");   // VSC mobile: друг попадёт на витрину VSC
-      el("refStat").textContent = j.invitedCount
-        ? ("По вашей ссылке купили: " + j.invitedCount)
-        : ("Ваш код: " + (j.refCode || ""));
+      // код — живая «плашка»: касание копирует (28.11.2026)
+      el("refStat").innerHTML = (j.refCode ? 'Ваш код: <button type="button" class="rcode" id="rcode" aria-label="Скопировать код">'+esc(j.refCode)+'</button>' : '') +
+        (j.invitedCount ? '<span class="rinv">По вашей ссылке купили: ' + j.invitedCount + '</span>' : '');
+      var rc = el("rcode");
+      if (rc) rc.addEventListener("click", function(){
+        var v = j.refCode, b = this;
+        try{ navigator.clipboard.writeText(v); }catch(e){ var t=document.createElement("textarea"); t.value=v; document.body.appendChild(t); t.select(); try{ document.execCommand("copy"); }catch(e2){} t.remove(); }
+        b.classList.add("ok"); b.textContent = "Скопировано"; setTimeout(function(){ b.classList.remove("ok"); b.textContent = v; }, 1500);
+      });
       // В адресе держим постоянную ссылку входа: иконка «на экране» на iPhone открывается
       // без cookies Safari, и без подписи в адресе человек попал бы на форму почты
       var signed = j.t ? "/esim/account?e=" + encodeURIComponent(j.email) + "&t=" + encodeURIComponent(j.t) : "/esim/account";
@@ -337,12 +376,18 @@
         host.innerHTML = '<div class="empty">Здесь появятся ваши eSIM после первой покупки.</div>';
         return;
       }
-      j.esims.forEach(function(s){
+      // 28.11.2026: по-человечески — «Япония · безлимит · 15 дней», размытый флаг фоном, без цены;
+      // кнопка «Открыть QR и остаток» и дата покупки в одной строке, у истёкшей вместо кнопки «Срок истёк»
+      var flagOf = function(cc){ return /^[A-Z]{2}$/.test(cc||"") ? String.fromCodePoint.apply(null, cc.split("").map(function(c){ return 127397 + c.charCodeAt(0); })) : ""; };
+      j.esims.forEach(function(s, i){
         var a = document.createElement("a");
-        a.className="card"; a.href=keepEmbed(s.url);
-        a.innerHTML = '<div class="t">'+esc(s.label||"eSIM")+(s.topup?'<span class="tag">продление</span>':'')+'</div>'+
-          '<div class="m">'+fmt(s.ts)+(s.priceRub?(' · '+RU(s.priceRub)+' ₽'):'')+'</div>'+
-          '<div class="go">Открыть QR и остаток ›</div>';
+        a.className="card esim" + (s.expired ? " exp" : ""); a.href=keepEmbed(s.url);
+        a.style.animationDelay = Math.min(i, 6) * 0.05 + "s";
+        var f = flagOf(s.cc);
+        a.innerHTML = (f ? '<span class="fbg" aria-hidden="true">'+f+'</span>' : '') +
+          '<div class="t">'+(f ? '<span class="fl">'+f+'</span>' : '')+esc(s.plan||s.label||"eSIM")+(s.topup?'<span class="tag">продление</span>':'')+'</div>'+
+          '<div class="row">'+(s.expired ? '<span class="expl">Срок истёк</span>' : '<span class="go2">Открыть QR и остаток</span>')+
+          '<span class="dt">'+fmt(s.ts)+'</span></div>';
         host.appendChild(a);
       });
     }catch(e){ el("loading").style.display="none"; askEmail(); }
