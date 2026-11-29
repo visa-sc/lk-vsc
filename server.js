@@ -9964,12 +9964,28 @@ async function runAcquiring(trigger) {
   if (_acqRunning) return { skipped: true };
   _acqRunning = true;
   const out = { ts: Date.now(), trigger: trigger || "cron", ooo: null, ip: null, oooErr: null, ipErr: null };
+  // 29.11.2026: разовый HTTP 500 T-Bank ночью стирал данные ИП на сутки. Теперь при сбое банка остаются
+  // прежние данные (с отметкой, с какого времени), а прогон повторяется каждые 30 мин, пока банк не ответит.
+  const prev = loadAcq() || {};
   try {
-    if (TBANK_TOKEN) { try { out.ooo = await acqFetchEntity(TBANK_TOKEN); } catch (e) { out.oooErr = e.message; console.error("ACQ ooo:", e.message); } }
-    if (TBANK_IP_TOKEN) { try { out.ip = await acqFetchEntity(TBANK_IP_TOKEN); } catch (e) { out.ipErr = e.message; console.error("ACQ ip:", e.message); } }
+    for (const [k, tok] of [["ooo", TBANK_TOKEN], ["ip", TBANK_IP_TOKEN]]) {
+      if (!tok) continue;
+      try { out[k] = await acqFetchEntity(tok); }
+      catch (e) {
+        out[k + "Err"] = e.message; console.error("ACQ " + k + ":", e.message);
+        if (prev[k]) { out[k] = prev[k]; out[k + "Since"] = prev[k + "Since"] || prev.ts; }   // данные на дату последней удачи
+      }
+    }
     saveAcq(out);
+    if (out.oooErr || out.ipErr) acqRetryLater(); else _acqRetries = 0;
     return out;
   } finally { _acqRunning = false; }
+}
+let _acqRetries = 0, _acqRetryTimer = null;
+function acqRetryLater() {
+  if (_acqRetryTimer || _acqRetries >= 24) return;   // до 12 часов повторов, дальше — следующей ночью
+  _acqRetries++;
+  _acqRetryTimer = setTimeout(() => { _acqRetryTimer = null; Promise.resolve(runAcquiring("retry")).catch(() => {}); }, 30 * 60 * 1000);
 }
 app.get("/admin/api/vsc/acquiring", requireAdmin, (req, res) => res.json({ success: true, data: loadAcq(), running: _acqRunning, configured: { ooo: !!TBANK_TOKEN, ip: !!TBANK_IP_TOKEN } }));
 app.post("/admin/api/vsc/acquiring/run", requireAdmin, (req, res) => {

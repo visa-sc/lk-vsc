@@ -99,6 +99,9 @@ function mount(deps) {
   st.decisions = st.decisions || {};
   st.ai = st.ai || {};
   st.runs = st.runs || {};
+  // 29.11.2026: поиск, прерванный перезапуском voyo, оставлял в файле running:true навсегда — интерфейс
+  // и решения «зависали», поиск после решений 23.11 так и не завершился. При старте поиска точно нет.
+  if (st.ai.running) { st.ai.running = false; st.ai.lastError = { ts: Date.now(), message: "поиск прерван перезапуском сервера" }; save(st); }
   let running = false, timer = null, svcToken = null;
 
   const tokenOf = () => {

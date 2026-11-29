@@ -3501,8 +3501,15 @@
           const cfg = (j && j.configured) || {};
           const notes = [];
           if (!cfg.ip) notes.push("ИП Панфилова: токен не подключён (TBANK_IP_API_TOKEN) — линии ИП появятся после подключения.");
-          if (data && data.oooErr) notes.push("ООО: ошибка загрузки — " + data.oooErr);
-          if (data && data.ipErr) notes.push("ИП: ошибка загрузки — " + data.ipErr);
+          // Сбой банка: показываем прежние данные. Предупреждаем, только если банк не отвечает дольше 6 часов
+          // (разовый сбой сервер переживает сам — повтор каждые 30 минут).
+          const fmtD = (t) => new Date(t).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+          [["ooo", "ООО"], ["ip", "ИП"]].forEach(function (p) {
+            if (!data || !data[p[0] + "Err"]) return;
+            const since = data[p[0] + "Since"];
+            if (data[p[0]] && since && Date.now() - since < 6 * 3600 * 1000) return;
+            notes.push(p[1] + ": банк не отвечает" + (data[p[0]] && since ? " — показаны данные на " + fmtD(since) : "") + " (" + data[p[0] + "Err"] + ")");
+          });
           const upd = (data && data.ts) ? new Date(data.ts).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";
           const foot = document.createElement("div");
           foot.style.cssText = "margin-top:10px;font-size:11.5px;color:#9096a3;line-height:1.5;";
@@ -7729,7 +7736,12 @@
             + (ai.lastError && (!ai.ts || ai.lastError.ts > ai.ts) ? ' <span style="color:#b0263a;">Последний поиск не удался: ' + escapeHtml(ai.lastError.message) + '</span>' : "") + '</span></div>';
         }
         html += '<div style="display:flex;flex-wrap:wrap;gap:12px;">';
-        if (!shown.length) html += '<div class="vsc-empty">Все показатели на своих лучших значениях года — очевидных резервов не видно.</div>';
+        // 29.11.2026: «всё на лучших значениях» показываем, только если карточек правда не было.
+        // Если все карточки разобраны («применено» / «не актуально») — так и пишем.
+        const hiddenN = all.length - shown.length;
+        if (!shown.length) html += '<div class="vsc-empty">' + (hiddenN
+          ? 'Все карточки разобраны (' + hiddenN + '). ' + (isAdm ? 'Новые идеи — кнопкой «Найти новые возможности».' : '')
+          : 'Все показатели на своих лучших значениях года — очевидных резервов не видно.') + '</div>';
         shown.forEach(function (c) {
           const col = color(c.gain);
           html += '<div style="flex:1 1 280px;min-width:260px;background:' + col[1] + ';border:1px solid ' + col[0] + '33;border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;">'
