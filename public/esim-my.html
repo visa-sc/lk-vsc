@@ -579,8 +579,10 @@
     }
     // статус
     var chip = el("stChip");
-    var over = !!(u && u.expired);
-    if(over){ chip.textContent="Пакет закончился"; chip.className="st bad"; }
+    var over = !!(u && u.expired) || !!o.cancelled;
+    // аннулирована у поставщика: деньги вернули, QR и продления не показываем (29.11.2026)
+    if(o.cancelled){ chip.textContent="Аннулирована"; chip.className="st bad"; }
+    else if(over){ chip.textContent="Пакет закончился"; chip.className="st bad"; }
     else if(u && u.suspended){ chip.textContent="Приостановлена"; chip.className="st bad"; }
     else if(u && u.installed){ chip.textContent="Установлена"; chip.className="st ok"; }
     else { chip.textContent="Ждёт установки"; chip.className="st warn"; }
@@ -595,7 +597,11 @@
     // Суточные тарифы обнуляют счётчик на новые сутки: у законченного пакета
     // остаток снова выглядит полным. Срок кончился — показываем это, а не цифру.
     el("balV").className = over ? "v txt" : "v";
-    if(over){
+    if(o.cancelled){
+      el("balV").innerHTML = "eSIM аннулирована";
+      el("balOf").textContent = "Она больше не работает. Для интернета возьмите новую eSIM.";
+      el("bar").style.width = "0%";
+    } else if(over){
       el("balV").innerHTML = "Пакет закончился";
       el("balOf").textContent = exp ? ("Срок действия истёк "+fmtD(exp)+" · eSIM остаётся в телефоне, нужен новый пакет")
                                     : "eSIM остаётся в телефоне, нужен новый пакет";
@@ -609,7 +615,7 @@
     } else {
       // остатка нет (поставщик не отдал) — название тарифа обычным заголовком, а не гигантской цифрой
       el("balV").className = "v name";
-      el("balV").innerHTML = esc(o.title||"eSIM");
+      el("balV").innerHTML = esc(((o.plan||"").split(" · ")[0]) || o.title || "eSIM");   // по-русски (29.11.2026)
       el("balOf").textContent = "";
       el("bar").style.width = "0%";
     }
@@ -631,7 +637,7 @@
     // Рекомендации по работе в Китае — только для китайских пакетов
     el("cnTips").hidden = !/china/i.test(o.title || "");
     // QR
-    if(o.qrDataUrl || o.lpa){
+    if((o.qrDataUrl || o.lpa) && !o.cancelled){
       el("qrPanel").style.display="block";
       if(o.qrDataUrl) el("qrImg").src = o.qrDataUrl; else el("qrImg").style.display="none";
       el("lpaInp").value = o.lpa || o.activationCode || "";
@@ -715,7 +721,7 @@
     } else if(over){
       el("noTp").style.display="block";
       el("noTp").querySelector("h2").textContent = "Продление недоступно";
-      el("noTp").querySelector(".ps").textContent = "Срок пакета истёк, продлить его нельзя. Для интернета возьмите новую eSIM кнопкой выше.";
+      el("noTp").querySelector(".ps").textContent = o.cancelled ? "eSIM аннулирована, продлить её нельзя. Для интернета возьмите новую eSIM кнопкой выше." : "Срок пакета истёк, продлить его нельзя. Для интернета возьмите новую eSIM кнопкой выше.";
     } else {
       el("noTp").style.display="block";
     }

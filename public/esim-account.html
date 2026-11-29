@@ -201,9 +201,6 @@
   .binfo{width:30px!important;height:30px!important;font-size:14px!important;}
   /* ═══ 28.11.2026: список eSIM, код приглашения, окно по центру ═══ */
   .card.esim{position:relative;overflow:hidden;padding:17px 18px 15px;animation:rise .45s cubic-bezier(.2,.8,.2,1) backwards;}
-  .card.esim .fbg{position:absolute;right:-40px;top:50%;transform:translateY(-50%);font-size:220px;line-height:1;
-    filter:blur(34px) saturate(1.05);opacity:.26;pointer-events:none;z-index:0;}
-  .card.esim > *{position:relative;z-index:1;}
   .card.esim .t{font-size:16.5px;font-weight:800;letter-spacing:-.015em;}
   .card.esim .t .fl{margin-right:8px;}
   .card.esim .row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:13px;}
@@ -214,7 +211,7 @@
   .card.esim .dt{font-size:12.5px;color:var(--mut);white-space:nowrap;}
   .card.esim .expl{font-size:13px;color:var(--mut);font-weight:600;}
   .card.esim.exp .t{color:#5d6b7a;}
-  .card.esim.exp .fbg{opacity:.22;filter:blur(24px) grayscale(.5);}
+  .card.esim.exp .t .fl{filter:grayscale(.6);opacity:.7;}
   .rcode{font:inherit;font-weight:800;letter-spacing:.06em;color:#fff;background:rgba(255,255,255,.12);cursor:pointer;
     border:1px dashed rgba(255,255,255,.55);border-radius:9px;padding:3px 9px;margin-left:4px;position:relative;overflow:hidden;}
   .rcode::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:40%;
@@ -376,17 +373,17 @@
         host.innerHTML = '<div class="empty">Здесь появятся ваши eSIM после первой покупки.</div>';
         return;
       }
-      // 28.11.2026: по-человечески — «Япония · безлимит · 15 дней», размытый флаг фоном, без цены;
-      // кнопка «Открыть QR и остаток» и дата покупки в одной строке, у истёкшей вместо кнопки «Срок истёк»
+      // 28.11.2026: по-человечески — «Япония · безлимит · 15 дней», без цены; кнопка «Открыть QR и остаток»
+      // и дата покупки в одной строке, у истёкшей вместо кнопки «Срок истёк», у аннулированной — «Аннулирована».
+      // 29.11.2026: размытый флаг фоном убран (на телефоне выглядел красным пятном) — белая карточка, флаг у названия
       var flagOf = function(cc){ return /^[A-Z]{2}$/.test(cc||"") ? String.fromCodePoint.apply(null, cc.split("").map(function(c){ return 127397 + c.charCodeAt(0); })) : ""; };
       j.esims.forEach(function(s, i){
         var a = document.createElement("a");
         a.className="card esim" + (s.expired ? " exp" : ""); a.href=keepEmbed(s.url);
         a.style.animationDelay = Math.min(i, 6) * 0.05 + "s";
         var f = flagOf(s.cc);
-        a.innerHTML = (f ? '<span class="fbg" aria-hidden="true">'+f+'</span>' : '') +
-          '<div class="t">'+(f ? '<span class="fl">'+f+'</span>' : '')+esc(s.plan||s.label||"eSIM")+(s.topup?'<span class="tag">продление</span>':'')+'</div>'+
-          '<div class="row">'+(s.expired ? '<span class="expl">Срок истёк</span>' : '<span class="go2">Открыть QR и остаток</span>')+
+        a.innerHTML = '<div class="t">'+(f ? '<span class="fl">'+f+'</span>' : '')+esc(s.plan||s.label||"eSIM")+(s.topup?'<span class="tag">продление</span>':'')+'</div>'+
+          '<div class="row">'+(s.cancelled ? '<span class="expl">Аннулирована</span>' : s.expired ? '<span class="expl">Срок истёк</span>' : '<span class="go2">Открыть QR и остаток</span>')+
           '<span class="dt">'+fmt(s.ts)+'</span></div>';
         host.appendChild(a);
       });

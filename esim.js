@@ -1585,7 +1585,8 @@ function isoFromTitle(t) {
 }
 let _ruDn = null; try { _ruDn = new Intl.DisplayNames(["ru"], { type: "region" }); } catch (_) {}
 function ruCountry(iso) { iso = String(iso || "").toUpperCase(); if (RU_ISO[iso]) return RU_ISO[iso]; try { return (_ruDn && _ruDn.of(iso)) || iso; } catch (_) { return iso; } }
-const RU_REGIONS = [[/greater china|china.*(hong|taiwan|macau)/i, "Китай, Гонконг, Макао, Тайвань", "CN"], [/europe|\bEU\b/i, "Европа"], [/balkan/i, "Балканы"],
+// 29.11.2026, Андрей: несколько стран — «Китай (+3 страны)», а не перечисление через запятую
+const RU_REGIONS = [[/greater china|china.*(hong|taiwan|macau)/i, "Китай (+3 страны)", "CN"], [/europe|\bEU\b/i, "Европа"], [/balkan/i, "Балканы"],
   [/middle east|gulf|gcc/i, "Ближний Восток"], [/north america/i, "Северная Америка"], [/latin|south america/i, "Латинская Америка"],
   [/caribbean/i, "Карибы"], [/africa/i, "Африка"], [/oceania|australia.*new zealand/i, "Австралия и Океания"], [/asia/i, "Азия"], [/global|world/i, "Весь мир"]];
 function ruPlural(n, f) { n = Math.abs(n) % 100; const m = n % 10; return n > 10 && n < 20 ? f[2] : m > 1 && m < 5 ? f[1] : m === 1 ? f[0] : f[2]; }
@@ -1600,7 +1601,7 @@ function planRu(p, label) {
   if (/\btest\b/i.test(title)) name = "Тестовая eSIM";
   else if (cc.length === 1) { name = ruCountry(cc[0]); flagCc = cc[0]; }
   else if (reg) { name = reg[1]; flagCc = reg[2] || null; }
-  else if (named.length) { name = named.map(ruCountry).join(", "); flagCc = named.length === 1 ? named[0] : null; }
+  else if (named.length) { name = ruCountry(named[0]) + (named.length > 1 ? " (+" + (named.length - 1) + " " + ruPlural(named.length - 1, ["страна", "страны", "стран"]) + ")" : ""); flagCc = named[0]; }
   else if (cc.length > 1) name = cc.length + " " + ruPlural(cc.length, ["страна", "страны", "стран"]);
   if (!name) { const m = title.match(/^(?:eSIM\s+)?([A-Za-z][A-Za-z .&'-]*?)\s+(?:\d|Unlimited)/); name = m ? m[1] : title.split(" · ")[0].replace(/^eSIM\s*/, ""); }
   const gb = Number(p.dataGb) || 0, days = Number(p.days) || 0;
@@ -1612,13 +1613,18 @@ function planRu(p, label) {
 }
 // Срок действия, замеченный при открытии страницы eSIM: по нему список в кабинете пишет «истекла»
 const EXPIRY_FILE = path.join(DIR, "esim-expiry.json");
-function noteExpiry(orderId, usage) {
+function noteExpiry(orderId, usage, cancelled) {
+  if (orderId && cancelled) {   // аннулирована у поставщика (возврат) — 29.11.2026
+    const all0 = readJson(EXPIRY_FILE, {});
+    if (!(all0[orderId] && all0[orderId].cancelled)) { all0[orderId] = { expired: true, cancelled: true, ends: null, ts: Date.now() }; writeJson(EXPIRY_FILE, all0); }
+    return;
+  }
   if (!orderId || !usage || !Array.isArray(usage.packages)) return;
   const all = readJson(EXPIRY_FILE, {});
   const ex = usage.expired ? (usage.expiredAt || new Date().toISOString()) : null;
   const ends = usage.packages.map((x) => x.expiresAt && (x.activatedAt || Number(x.usedMb) > 0) ? x.expiresAt : null).filter(Boolean).sort().slice(-1)[0] || null;
   const prev = all[orderId] || {};
-  if (prev.expired === !!ex && prev.ends === ends) return;
+  if (prev.expired === !!ex && prev.ends === ends) { if (Date.now() - (prev.ts || 0) > 6 * 3600e3) { prev.ts = Date.now(); writeJson(EXPIRY_FILE, all); } return; }
   all[orderId] = { expired: !!ex, ends, ts: Date.now() };
   writeJson(EXPIRY_FILE, all);
 }
@@ -1636,8 +1642,29 @@ function enrichList(list, cat) {
     const id = decodeURIComponent(((String(it.url || "").match(/[?&]o=([^&]+)/) || [])[1]) || "");
     const o = orders.find((x) => x.mmOrderId === id && !x.parentOrderId) || {};
     const r = planRu(((cat && cat.products) || []).find((x) => x.id === o.productId), o.label || it.label);
-    return Object.assign({}, it, { plan: r.text, cc: r.cc, expired: expiredOf(id, exp) });
+    return Object.assign({}, it, { plan: r.text, cc: r.cc, expired: expiredOf(id, exp), cancelled: !!(exp[id] && exp[id].cancelled), oid: id });
   });
+}
+// Срок узнаём, только когда клиент открывает страницу eSIM. Чтобы список в кабинете сам замечал «Срок истёк»
+// и «Аннулирована» у давно не открытых, после показа кабинета тихо опрашиваем такие eSIM через ту же ручку
+// /esim/api/my (не чаще раза в 6 ч на eSIM, по одной в 1,5 с, до 8 за раз) — 29.11.2026
+const _freshAt = new Map();
+function freshenExpiry(items) {
+  const exp = readJson(EXPIRY_FILE, {}), now = Date.now();
+  const ids = items.filter((it) => it.oid && !it.topup && !it.cancelled && !it.expired && now - (it.ts || 0) > 864e5)
+    .map((it) => it.oid).filter((id, k, a) => a.indexOf(id) === k)
+    .filter((id) => !(exp[id] && now - (exp[id].ts || 0) < 6 * 3600e3) && now - (_freshAt.get(id) || 0) > 6 * 3600e3).slice(0, 8);
+  if (!ids.length) return;
+  ids.forEach((id) => _freshAt.set(id, now));
+  const http = require("http");
+  (function next(k) {
+    if (k >= ids.length) return;
+    const id = ids[k];
+    const rq = http.get({ host: "127.0.0.1", port: Number(process.env.PORT) || 3000, timeout: 30000,
+      path: "/esim/api/my?o=" + encodeURIComponent(id) + "&t=" + signOrder(id), headers: { Host: "voyomobile.ru", "x-voyo-internal": "freshen" } },
+    (r) => { r.resume(); r.on("end", () => setTimeout(() => next(k + 1), 1500)); });
+    rq.on("timeout", () => rq.destroy()); rq.on("error", () => setTimeout(() => next(k + 1), 1500));
+  })(0);
 }
 function esimsOf(email) {
   return readJson(ORDERS_FILE, [])
@@ -1808,9 +1835,15 @@ function mount(app, opts) {
   // выглядит «полным» (клиент 17.09.2026: «вчера симка закончилась, а сегодня
   // показывает полный пакет»). Поэтому окончание определяем по сроку сами и
   // отдаём отдельным полем, а не доверяем цифре остатка.
-  function markExpiry(usage) {
+  // boughtTs/days (29.11.2026): у MobiMatter закончившийся пакет просто пропадает из списка — установленная eSIM
+  // с пустыми пакетами, купленная раньше срока пакета (и не меньше 3 дней назад), закончилась. Раньше такие
+  // висели в кабинете «действующими» (две китайские Андрея с сентября).
+  function markExpiry(usage, boughtTs, days) {
     if (!usage || !Array.isArray(usage.packages)) return usage;
     const now = Date.now();
+    if (!usage.packages.length && usage.installed && boughtTs && now - Number(boughtTs) > Math.max(3, Number(days) || 0) * 864e5) {
+      usage.expired = true; usage.expiredAt = null; usage.gone = true; return usage;
+    }
     usage.packages.forEach((p) => {
       // только для начатых пакетов: у неактивированной eSIM в этом поле у части
       // поставщиков лежит срок установки, а не конец интернета
@@ -1876,9 +1909,10 @@ function mount(app, opts) {
           catalogNow(),
         ]);
         const owner = emailOfProviderOrder(o);
-        markExpiry(usage); noteExpiry(o, usage);
         const first0 = readJson(ORDERS_FILE, []).find((x) => x.mmOrderId === o && !x.parentOrderId) || {};
-        const plan0 = planRu(((cat && cat.products) || []).find((x) => x.id === first0.productId), first0.label || view.title);
+        const prod0 = ((cat && cat.products) || []).find((x) => x.id === first0.productId);
+        markExpiry(usage, first0.ts, prod0 && prod0.days); noteExpiry(o, usage);
+        const plan0 = planRu(prod0, first0.label || view.title);
         if (owner) setSession(res, owner);
         return res.json({
           success: true, pay: tbank.ready(), you: owner || readSession(req),
@@ -1886,7 +1920,7 @@ function mount(app, opts) {
           order: { id: o, state: "Completed", title: view.title, operator: publicOperator(view.operator), qrDataUrl: view.qrDataUrl,
             lpa: view.lpa, activationCode: view.activationCode, smdp: view.smdp, apn: view.apn, iccid: view.iccid,
             plan: plan0.text, cc: plan0.cc },
-          usage: markExpiry(usage), topups: (usage && usage.expired) ? [] : topups,
+          usage, topups: (usage && usage.expired) ? [] : topups,
         });
       } catch (e) {
         const nf = Number(e.tsimCode) === 1006 || Number(e.eaCode) === 310272;
@@ -1934,7 +1968,8 @@ function mount(app, opts) {
         .slice(0, 8);
       const owner = emailOfProviderOrder(o);
       if (owner) setSession(res, owner);
-      markExpiry(usage); noteExpiry(o, usage);
+      const cancelled = /refund|cancel/i.test(String((order && order.orderState) || ""));
+      markExpiry(usage, first.ts, base.days); noteExpiry(o, usage, cancelled);
       const plan1 = planRu(base.id ? base : null, first.label || li.title);
       res.json({
         success: true, pay: tbank.ready(), you: owner || readSession(req), seat: seatOf(o),
@@ -1944,9 +1979,9 @@ function mount(app, opts) {
           qrDataUrl: det.QR_CODE || null, lpa: det.LOCAL_PROFILE_ASSISTANT || null,
           activationCode: det.ACTIVATION_CODE || null, smdp: det.SMDP_ADDRESS || null,
           apn: det.ACCESS_POINT_NAME || null, iccid: det.ICCID || null,
-          plan: plan1.text, cc: plan1.cc,
+          plan: plan1.text, cc: plan1.cc, cancelled,
         },
-        usage: markExpiry(usage), topups: (usage && usage.expired) ? [] : topups,
+        usage, topups: (usage && usage.expired) || cancelled ? [] : topups,
       });
     } catch (e) {
       const code = e.response && e.response.status;
@@ -4206,11 +4241,12 @@ function mount(app, opts) {
     }
     const c = getCustomer(email, true);
     const invited = Object.values(loadCustomers()).filter((x) => normEmail(x.invitedBy || "") === email);
-    let list = esimsOf(email).concat(byPhone);
+    let list = esimsOf(email).concat(byPhone), esimsEnriched = [];
+    res.on("finish", () => { try { freshenExpiry(esimsEnriched); } catch (_) {} });
     extra.forEach((e) => { list = list.concat(esimsOf(e)); });
     list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     res.json({
-      success: true, email, t: signEmail(email), esims: enrichList(list, cat), lk: !!lk,
+      success: true, email, t: signEmail(email), esims: (esimsEnriched = enrichList(list, cat)), lk: !!lk,
       balanceRub: c.balanceRub || 0,
       refCode: c.refCode,
       refLink: REF_SITE + "/?ref=" + c.refCode,   // как в письмах (аудит 17.11.2026), а не voyotravel.ru
@@ -6938,4 +6974,13 @@ function mount(app, opts) {
 }
 
 // _tsim — для ручной проверки заказа со скрипта на сервере (tools/ не нужен)
-module.exports = { mount, _tsim: tsim, _ea: esimaccess };
+// Название пакета по-русски для бота: «Китай (+3 страны) · 3 ГБ · 7 дней» (29.11.2026)
+function planOfOrders(list) {
+  const cat = catalogNow(), exp = readJson(EXPIRY_FILE, {});
+  return (list || []).map((o) => {
+    const r = planRu((cat.products || []).find((x) => x.id === o.productId), o.label);
+    const x = exp[o.parentOrderId || o.mmOrderId] || null;
+    return { text: r.text, cc: r.cc, cancelled: !!(x && x.cancelled), expired: expiredOf(o.parentOrderId || o.mmOrderId, exp) };
+  });
+}
+module.exports = { mount, planOfOrders, _tsim: tsim, _ea: esimaccess };

@@ -814,12 +814,19 @@ async function showMy(chatId) {
       { reply_markup: { inline_keyboard: [[{ text: "🌍 Купить eSIM", callback_data: "home" }]] } });
   }
   const num = (o) => (o.groupOf ? " · eSIM " + (String(o.id).split("-").pop()) : (Number(o.qty) > 1 ? " · eSIM 1" : ""));
-  const rows = mine.slice(0, 8).map((o) => [{ text: ((o.label || "eSIM").slice(0, 50) + num(o)), callback_data: "m:" + o.id }]);
+  // 29.11.2026: по-русски с флагом, как в кабинете на сайте; истёкшие и аннулированные помечены
+  const pl = planOf(mine.slice(0, 8));
+  const rows = mine.slice(0, 8).map((o, i) => { const p = pl[i];
+    const name = p ? (flagOf(p.cc) ? flagOf(p.cc) + " " : "") + p.text + (p.cancelled ? " · аннулирована" : p.expired ? " · срок истёк" : "") : (o.label || "eSIM");
+    return [{ text: name.slice(0, 58) + num(o), callback_data: "m:" + o.id }]; });
   rows.push([{ text: "＋ Купить ещё eSIM", callback_data: "home" }]);
   if (getState(chatId).productId) rows.push([{ text: "‹ Вернуться к оплате", callback_data: "back:pay" }]);
   return send(chatId, "<b>Ваши eSIM</b>\nНажмите, чтобы увидеть остаток и QR-код.",
     { reply_markup: { inline_keyboard: rows } });
 }
+// Название пакета по-русски берём у esim.js (он уже загружен сервером); нет — прежняя подпись
+function planOf(list) { try { return require("./esim").planOfOrders(list); } catch (_) { return []; } }
+function flagOf(cc) { return /^[A-Z]{2}$/.test(cc || "") ? String.fromCodePoint(...cc.split("").map((c) => 127397 + c.charCodeAt(0))) : ""; }
 async function showMyOne(chatId, localId) {
   const o = myOrders(chatId).find((x) => x.id === localId);
   if (!o) return showMy(chatId);
@@ -852,7 +859,8 @@ async function showMyOne(chatId, localId) {
         ? "Осталось" + (daily ? " на сегодня" : "") + ": <b>" + gb(left) + "</b> из " + gb(total) + (daily ? " в день" : "") + "\n"
         : "Пакет ещё не активирован.\n") +
       (exp ? "Действует до: <b>" + day(exp) + "</b>\n" : "");
-  const text = "<b>" + esc(o.label || "eSIM") + "</b>\n\n" + body +
+  const cancelled = Boolean(j.order && j.order.cancelled);
+  const text = "<b>" + esc((j.order && j.order.plan) || o.label || "eSIM") + "</b>\n\n" + (cancelled ? "eSIM аннулирована и больше не работает.\nДля интернета возьмите новую eSIM.\n" : body) +
     (!over && packs.length && !packs.some((x) => x.activatedAt) ? "\n<i>Срок пойдёт с первого подключения.</i>" : "");
   const rows = [];
   // Продление тут же, без ухода на сайт: топапы ложатся на ту же eSIM,
@@ -862,8 +870,8 @@ async function showMyOne(chatId, localId) {
     rows.push([{ text: "＋ " + vol + " · " + RU(t.days) + " дн. · " + RU(t.priceRub) + " ₽",
       callback_data: "tp:" + localId + ":" + t.id }]);
   });
-  if (over) rows.push([{ text: "🌍 Купить новый пакет", callback_data: "home" }]);
-  rows.push([{ text: "📲 Установка и QR-код", url: o.myUrl }]);
+  if (over || cancelled) rows.push([{ text: "🌍 Купить новый пакет", callback_data: "home" }]);
+  if (!cancelled) rows.push([{ text: "📲 Установка и QR-код", url: o.myUrl }]);
   rows.push([{ text: "‹ Мои eSIM", callback_data: "my" }, { text: "🌍 Другая страна", callback_data: "home" }]);
   return send(chatId, text + ((j.topups || []).length ? "\n\n<b>Продлить</b> на эту же eSIM:" : ""),
     { reply_markup: { inline_keyboard: rows } });
