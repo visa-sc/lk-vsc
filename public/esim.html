@@ -1367,7 +1367,8 @@
   }
   function renderDrop(items){
     drop.innerHTML="";
-    if(!items.length){ drop.appendChild(el('<div class="none">Не нашли — попробуйте другое написание.</div>')); }
+    // 01.12.2026: каталог ещё грузится (на телефоне до 4 с) — не «Не нашли», а «Загружаем»; после загрузки покажем найденное
+    if(!items.length){ drop.appendChild(el('<div class="none">'+(CATALOG.length ? 'Не нашли — попробуйте другое написание.' : 'Загружаем страны…')+'</div>')); }
     items.slice(0,12).forEach(function(it){
       var n = el('<div class="it"><span class="fl">'+flag(it.iso)+'</span><span class="n">'+esc(it.name)+'</span><span class="c">'+it.count+' пак.</span></div>');
       n.addEventListener("mousedown",function(e){ e.preventDefault(); q.value=it.name; drop.classList.remove("on"); choose(it.iso); });
@@ -1719,6 +1720,7 @@
       landingCountry();
       heroMinPrice();
       autoOpenPack();
+      try{ var s0=q.value.trim().toLowerCase(); if(s0.length>=2 && document.activeElement===q) renderDrop(findCountries(s0)); }catch(e){}
     }catch(e){ console.error(e); }
   })();
 })();

@@ -3815,6 +3815,30 @@ app.get("/internal/pbx-inbound", async (req, res) => {
   try { res.json({ ok: true, rows: await pbx.recentInbound() }); }
   catch (e) { res.json({ ok: false, error: String(e && e.message || e).slice(0, 120) }); }
 });
+// Снять блокировку входа «Слишком много неудачных попыток» БЕЗ перезапуска (01.12.2026). Счётчик живёт в памяти
+// по IP (офис — один IP на всех), и 30.11 робот «Помощники» снимал его рестартом voyo: сайт лежал ~20 с, письма-тревоги.
+// Только изнутри сервера (как pbx-inbound). GET — какие IP заблокированы; POST [?ip=] — снять для IP или для всех.
+//   curl -s -X POST http://127.0.0.1:3000/internal/login-unblock
+const loginBlocks = () => {
+  const out = [];
+  for (const [store, lim, kind] of [[adminLoginFailHistory, ADMIN_LOGIN_FAIL_LIMIT_24H, "вход сотрудника/админки"], [staffBypassFailHistory, STAFF_BYPASS_FAIL_LIMIT_24H, "служебный код ЛК"]]) {
+    for (const ip of Array.from(store.keys())) { const n = pruneHistory(store, ip, MS_24H).length; if (n) out.push({ ip, kind, fails: n, blocked: n >= lim }); }
+  }
+  return out;
+};
+const isInnerReq = (req) => !req.headers["x-forwarded-for"] && !req.headers["x-real-ip"] && /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/.test(String((req.socket && req.socket.remoteAddress) || ""));
+app.get("/internal/login-unblock", (req, res) => {
+  if (!isInnerReq(req)) return res.status(404).end();
+  res.json({ ok: true, rows: loginBlocks() });
+});
+app.post("/internal/login-unblock", (req, res) => {
+  if (!isInnerReq(req)) return res.status(404).end();
+  const ip = String(req.query.ip || "").trim(), before = loginBlocks();
+  if (ip) { adminLoginFailHistory.delete(ip); staffBypassFailHistory.delete(ip); }
+  else { adminLoginFailHistory.clear(); staffBypassFailHistory.clear(); }
+  console.log("LOGIN UNBLOCK:", ip || "все", JSON.stringify(before));
+  res.json({ ok: true, cleared: ip || "all", before, after: loginBlocks() });
+});
 app.get("/admin/api/yd-stops", requireAdmin, (req, res) => {
   return res.json(Object.assign({ success: true }, ydStopsPayload()));
 });
