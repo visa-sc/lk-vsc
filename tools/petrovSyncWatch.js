@@ -100,23 +100,23 @@ const SERVER_NOTE = `# Письмо «eSIM готова» и кабинет — 
     if (early && !w.botSent) return console.log("витрину забрал, письмо про бот — 30.11");
     w.done = Date.now(); fs.mkdirSync(DIR, { recursive: true }); if (!DRY) fs.writeFileSync(STATE, JSON.stringify(w, null, 1));
     return send({ to: ANDREY, subject: "eSIM: Петров забрал правки витрины",
-      text: "Петров сделал esimdeploy pull: наши правки 16–22.11 (корзина, кабинеты агентств, тексты, кнопка «Мои eSIM») у него, затереть их он не сможет." + (w.sent.length ? "\nПисем ему ушло: " + w.sent.length + "." : "") });
+      text: "Петров сделал esimdeploy pull: все наши правки витрины eSIM у него, затереть их он не сможет." + (w.sent.length ? "\nПисем ему ушло: " + w.sent.length + "." : "") });
   }
   if (early) return console.log("до 30.11 молчу, не забраны:", left.join(", "));
   const bot = require("./petrovBotNotice.js").MD;
   const md = (left.length ? instruction(left) + "\n\n---\n\n" : "") + SERVER_NOTE + "\n\n---\n\n" + bot;
-  const NAME = "ПРАВКИ-eSIM-витрина-и-бот-16-22.11.md";
+  // 01.12.2026: тема и текст — по тому, что реально изменилось после его pull (раньше навсегда «16–22.11»)
+  const NAME = "ПРАВКИ-eSIM-после-вашего-pull.md";
   const file = path.join(DIR, NAME);
   fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(file, md, "utf8");
   const first = !w.sent.length && !w.bundledAt;
   const r = await send({ to: PETROV, replyTo: ANDREY,
-    subject: (first ? "" : "Напоминание: ") + "eSIM: правки витрины и бота за 16–22.11 — отдайте файл своему Claude, чтобы не затереть",
+    subject: (first ? "" : "Напоминание: ") + "eSIM: на боевом правки после вашего pull (" + left.join(", ") + ") — сделайте esimdeploy pull",
     text: "Андрей, добрый день!\n\n" +
-      (left.length ? "16–22.11 в ваши файлы витрины внесены правки: корзина, кабинеты агентств для партнёрской рассылки, пара текстов в окне покупки, синяя кнопка «Мои eSIM», понятнее инструкция установки на странице eSIM. Файлы: " + left.join(", ") + ".\n" : "") +
-      "В боте изменён раздел «Мои eSIM» (купившие на сайте видят свои eSIM после кода с почты) и появились новые тексты.\n\n" +
+      (left.length ? "После вашего последнего esimdeploy pull на боевом изменились файлы: " + left.join(", ") + ". Точная разница — во вложении, там же для сведения изменения кода сервера и бота.\n\n" : "")+
       "Чтобы ничего не затереть:\n" +
       (left.length ? "1. esimdeploy pull\n2. " : "") +
-      "Отдайте вложенный файл своему Claude: там точный список изменений и что сделать, он перенесёт ваши правки поверх.\n\n" +
+      "Отдайте вложенный файл своему Codex: там точный список изменений, он перенесёт ваши правки поверх и ничего не затрёт.\n\n" +
       (left.length ? "Служба выкладки и так не даст выложить файл на старой основе, но лучше забрать заранее.\n" : "") +
       (first || !left.length ? "" : "Пока pull не сделан, это письмо будет приходить каждый день в 9:00.\n") +
       "\nАндрей Комисаренко",
