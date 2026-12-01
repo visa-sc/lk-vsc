@@ -4176,7 +4176,9 @@ function mount(app, opts) {
         text: "Человек просит вернуть деньги, пакет НЕ активирован.\n\n" +
           "Заказ: " + o.id + "\nПакет: " + (o.label || "—") + "\nСумма: " + (o.payTotalRub || o.priceRub) + " ₽\n" +
           "Поставщик: " + (o.src || "—") + " " + (o.mmOrderId || "") + "\nКонтакт: " + (one.contact || "—") + "\n\n" +
-          "Проверить у поставщика и вернуть деньги в Т-Банке.",
+          "Порядок (правило Андрея 01.12.2026): 1) отменить пакет у поставщика — POST /esim/api/sup/annul {order: \"" + o.id + "\", reason: \"клиент просит возврат\"}; " +
+          "2) дождаться возврата от поставщика (supplierRefund.state = Refunded; eSIM Access обычно сразу, MobiMatter и TSim — после их ответа); " +
+          "3) только потом вернуть деньги клиенту в Т-Банке и ответить ему — POST /esim/api/sup/mail {id: \"" + one.id + "\"}.",
       });
       support.flushQueue(opts && opts.sendMail).catch(() => {});
       res.json({ success: true });
@@ -6198,7 +6200,7 @@ function mount(app, opts) {
         "GET /esim/api/sup/kb": "Справочник поддержки: частые проблемы и как их решать (по нему отвечает робот первой линии).",
         "GET /esim/api/sup/replace-options?order=&country=FR": "Подбор замены eSIM: исходный пакет (сколько дней и ГБ осталось, входит ли нужная страна) и подходящие пакеты eSIM Access по себестоимости.",
         "POST /esim/api/sup/replace {order, productId, chat?, reason}": "Выдать замену за наш счёт — на ваше усмотрение. QR уходит клиенту на почту покупки и в чат (если чат его). Андрею и вам приходит письмо с себестоимостью.",
-        "POST /esim/api/sup/annul {order, reason}": "Аннулировать eSIM: старую после замены (обязательно после каждой replace) или ту, за которую клиенту вернули деньги. Нетронутую поставщик возвращает на баланс (нескачанную сразу, скачанную — по письму, которое сервер отправит сам); использованную — только отключение. Итог — в find/chat: supplierRefund.state (Asked → Refunded). Список несделанных замен — inbox.annul.",
+        "POST /esim/api/sup/annul {order, reason}": "Аннулировать eSIM: старую после замены (обязательно после каждой replace), ту, по которой клиент попросил возврат, или ту, за которую клиенту вернули деньги. Правило Андрея 01.12.2026: при возврате СНАЧАЛА annul и возврат от поставщика (supplierRefund.state = Refunded), потом деньги клиенту в Т-Банке. Нетронутую поставщик возвращает на баланс (нескачанную сразу, скачанную — по письму, которое сервер отправит сам); использованную — только отключение. Итог — в find/chat: supplierRefund.state (Asked → Refunded). Список несделанных замен — inbox.annul.",
         "POST /esim/api/sup/supplier-mailed {order}": "Отметить, что поставщику (MobiMatter, TSim) написали о возврате вручную — видно в supplierRefund.mailedAt, чтобы не писать дважды.",
         "POST /esim/api/sup/cancel {order, reason}": "Отменить замену, которую клиент ещё не скачал: деньги возвращаются на баланс поставщика сразу. Покупку клиента так не отменить — это возврат, его решает Андрей Комисаренко.",
       },
@@ -6441,7 +6443,10 @@ function mount(app, opts) {
       const gift = all.find((x) => x.giftFor === o.id && x.status === "done");
       // 26.10.2026, Андрей: аннулировать можно и eSIM, за которую клиенту уже вернули деньги, — возврат у поставщика Петров доводит сам
       const refunded = supClientRefund(o) > 0;
-      if (!gift && !refunded) return res.json({ success: false, message: "к этому заказу не выдавалась замена и клиенту не возвращали деньги — аннулировать нельзя (это отключение оплаченной услуги, решает Андрей Комисаренко)" });
+      // 01.12.2026, Андрей: «клиенту возвращаем только после возврата от поставщика» — значит, аннулировать можно и до
+      // возврата клиенту, если клиент сам попросил возврат (кнопка на странице обращения, help.json refundOrder)
+      const asked = readJson(HELP_FILE, []).some((h) => h && h.refundOrder === o.id);
+      if (!gift && !refunded && !asked) return res.json({ success: false, message: "к этому заказу не выдавалась замена и клиенту не возвращали деньги — аннулировать нельзя (это отключение оплаченной услуги, решает Андрей Комисаренко)" });
       if (o.annulledAt) return res.json({ success: true, already: true, result: o.annulResult });
       const reason = String(b.reason || (gift ? "выдана замена " + gift.mmOrderId : "клиенту вернули деньги, eSIM не нужна")).slice(0, 200);
       let result = await refundFromSupplier(o, reason);
