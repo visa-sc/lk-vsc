@@ -409,6 +409,12 @@
     @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
     details.qr[open] > *:not(summary){animation:rise .35s cubic-bezier(.2,.8,.2,1) backwards;}
   }
+  /* ═══ 05.12.2026: «Оплата не открылась?» ═══ */
+  .paybounce{border:1px solid #f1d98a;background:linear-gradient(180deg,#fffaf0,#fff);}
+  .paybounce .buy.pbgo{display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:4px;}
+  .paybounce .pbrow{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;}
+  .paybounce .pbsec{flex:1 1 140px;min-height:40px;display:flex;align-items:center;justify-content:center;text-align:center;font:inherit;font-size:13px;font-weight:600;
+    color:var(--accent-d,#134d75);background:#eef4f9;border:0;border-radius:12px;padding:8px 10px;text-decoration:none;cursor:pointer;}
 </style>
 <script src="/esim_meta.js"></script>
 </head>
@@ -443,6 +449,12 @@
       <div class="simfoot"><span class="pkname" id="pkInfo"></span><span class="st" id="stChip"></span></div>
     </div>
 
+    <div class="panel paybounce" id="payBounce" hidden>
+      <h2>Оплата не открылась?</h2>
+      <div class="ps" id="pbTx">Страница банка закрылась сама. Так бывает на iPhone, если VOYO mobile открыт с иконки на экране или из Telegram. Откройте оплату в Safari: ссылка та же, второй раз платить не придётся.</div>
+      <a class="buy pbgo" id="pbGo" href="#" rel="noopener">Открыть оплату в Safari</a>
+      <div class="pbrow"><button type="button" class="pbsec" id="pbCopy">Скопировать ссылку на оплату</button><a href="#" class="pbsec" data-vsup="chat">Написать в поддержку</a></div>
+    </div>
     <div class="panel" id="qrPanel" style="display:none;">
       <div id="qrOpenWrap">
         <div class="ps" id="qrHint" hidden></div>
@@ -766,7 +778,7 @@
     try{
       var r = await fetch("/esim/api/price",{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({productId:selTp.id, promo:TPPROMO, useBalance:el("tpBonus").checked,
-          email:(YOU || (el("tpPhone").value||"").trim())})});
+          email:(YOU || (el("tpPhone").value||"").trim()), parent:O, t:T})});
       var j = await r.json();
       if(!j || !j.success) return null;
       var bw = el("tpBonusWrap");
@@ -827,8 +839,13 @@
             promo:TPPROMO, useBalance:el("tpBonus").checked})});
         var pj = await pr.json();
         if(pj && pj.success && pj.url){
+          // 05.12.2026: запоминаем платёж — если форма банка закроется сама и человек вернётся сюда,
+          // покажем «Оплата не открылась?» с той же ссылкой (а не будем плодить новые платежи)
+          payRemember({ o: pj.o, t: pj.t, url: pj.url, ts: Date.now(), how: payHow() });
           if(EMBED){ try{ window.top.location.href = pj.url; }catch(e){ location.href = pj.url; } }
-          else location.href = pj.url;
+          else openPay(pj.url);
+          // оплата ушла в Safari, а страница осталась — кнопку возвращаем
+          var me = this, pr0 = selTp.priceRub; setTimeout(function(){ me.disabled = false; me.textContent = "Оплатить " + RU(pr0) + " ₽"; }, 4000);
           return;
         }
         throw new Error();
@@ -850,6 +867,59 @@
     this.disabled=false; this.textContent="Оставить заявку";
   });
 
+  // ═══ Оплата с iPhone (05.12.2026) ═══
+  // Кабинет, открытый с иконки на экране «Домой» (и браузер внутри Telegram), показывает банк в своей
+  // шторке. Новая форма Т-Банка в такой шторке закрывается сама и выбрасывает обратно на сайт:
+  // клиент s.tutakov 04.12 шесть раз подряд не смог продлить eSIM. Поэтому в этих случаях открываем
+  // оплату в настоящем Safari (адрес x-safari-https://, iOS 17+); не открылось — обычный переход.
+  var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var IOSV = (function(){ var m = navigator.userAgent.match(/OS (\d+)_/); return m ? +m[1] : 0; })();
+  function inShell(){
+    try{ if(navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches)) return "иконка на экране"; }catch(e){}
+    if(window.TelegramWebviewProxy || /Telegram/i.test(navigator.userAgent)) return "Telegram";
+    return "";
+  }
+  function payHow(){ var s = inShell(); return (IOS ? "iPhone" : "") + (s ? ", " + s : ""); }
+  function safariUrl(u){ return IOS && IOSV >= 17 && inShell() ? "x-safari-" + u : u; }
+  function openPay(u){
+    if(IOS && IOSV >= 17 && inShell()){
+      var left = false;
+      var onHide = function(){ if(document.visibilityState === "hidden") left = true; };
+      document.addEventListener("visibilitychange", onHide);
+      location.href = "x-safari-" + u;
+      setTimeout(function(){ document.removeEventListener("visibilitychange", onHide); if(!left && document.visibilityState === "visible") location.href = u; }, 1800);
+      return;
+    }
+    location.href = u;
+  }
+  var PAYKEY = "voyo_pay_pending";
+  function payRemember(x){ try{ x.parent = O; localStorage.setItem(PAYKEY, JSON.stringify(x)); }catch(e){} }
+  function payForget(){ try{ localStorage.removeItem(PAYKEY); }catch(e){} }
+  var bounceShown = false;
+  async function payCheck(){
+    var x = null; try{ x = JSON.parse(localStorage.getItem(PAYKEY) || "null"); }catch(e){}
+    if(!x || x.parent !== O || !x.o || !x.t || !x.url) return;
+    if(Date.now() - x.ts > 40 * 60000){ payForget(); return; }   // форма банка живёт ~30 минут
+    if(Date.now() - x.ts < 2500){ setTimeout(payCheck, 2600 - (Date.now() - x.ts)); return; }
+    var st = null;
+    try{ var r = await fetch("/esim/api/pay/status?o=" + encodeURIComponent(x.o) + "&t=" + encodeURIComponent(x.t)); st = await r.json(); }catch(e){ return; }
+    if(!st || !st.success) return;
+    if(st.status !== "pending"){ payForget(); el("payBounce").hidden = true; if(st.status === "fulfilling" || st.status === "done") setTimeout(function(){ load(true); }, 4000); return; }
+    var pb = el("payBounce"); pb.hidden = false;
+    el("pbGo").href = safariUrl(x.url);
+    var shell = IOS && IOSV >= 17 && inShell();
+    el("pbGo").textContent = shell ? "Открыть оплату в Safari" : "Открыть оплату ещё раз";
+    if(!shell) el("pbTx").textContent = "Оплата не прошла: страница банка закрылась. Откройте её ещё раз: ссылка та же, второй раз платить не придётся. Не выходит — скопируйте ссылку и откройте в другом браузере.";
+    el("pbCopy").onclick = function(){ if(copyText(x.url)) { this.textContent = "✓ Ссылка скопирована, вставьте в Safari"; } };
+    if(!bounceShown){
+      bounceShown = true;
+      pb.scrollIntoView({ behavior: "smooth", block: "center" });
+      try{ fetch("/esim/api/pay/bounce", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ o: x.o, t: x.t, how: x.how || payHow() }) }); }catch(e){}
+    }
+  }
+  window.addEventListener("pageshow", function(e){ if(e.persisted) payCheck(); });
+  document.addEventListener("visibilitychange", function(){ if(document.visibilityState === "visible") payCheck(); });
+
   // временный сбой у оператора: не пугаем «ссылка недействительна», даём обновить
   function tempFail(){
     var d = el("dead"); el("loading").style.display="none";
@@ -866,6 +936,7 @@
       // 403/404 — ссылка правда недействительна; 5xx — оператор отвечает медленно, это временно (22.11.2026)
       if(!r.ok || !j || !j.success){ if(r.status >= 500) return (quiet && DATA) ? null : tempFail(); el("dead").classList.add("on"); return; }
       PAY=!!j.pay; DATA=j; YOU=j.you||null; render(j);
+      if(!quiet) payCheck();
       try{ window.voyoSendPurchase(j.conv); }catch(e){}
       // VOYO mobile на экране телефона: окно в первые два захода после покупки (esim-a2hs.js)
       var A2 = window.voyoA2hs;

@@ -1645,6 +1645,20 @@ function enrichList(list, cat) {
     return Object.assign({}, it, { plan: r.text, cc: r.cc, expired: expiredOf(id, exp), cancelled: !!(exp[id] && exp[id].cancelled), oid: id });
   });
 }
+// Продления eSIM Access: список запоминаем на 10 минут, при сбое поставщика берём последний удачный (до суток).
+// Страница, расчёт цены и оплата видят один и тот же список: 05.12.2026 первый запрос цены после
+// открытия страницы ловил таймаут eSIM Access и отвечал «Пакет не найден» — промокод не применялся.
+const _eaTops = new Map();
+async function eaTopups(parent, rate) {
+  const c = _eaTops.get(parent);
+  if (c && Date.now() - c.ts < 10 * 60e3 && c.list.length) return c.list;
+  let list = null;
+  for (let i = 0; i < 2 && !(list && list.length); i++) {
+    try { list = await esimaccess.listTopups(parent, rate); } catch (e) { list = null; if (i === 0) await new Promise((r) => setTimeout(r, 800)); }
+  }
+  if (list && list.length) { _eaTops.set(parent, { ts: Date.now(), list }); return list; }
+  return c && Date.now() - c.ts < 864e5 ? c.list : (list || []);
+}
 // Срок узнаём, только когда клиент открывает страницу eSIM. Чтобы список в кабинете сам замечал «Срок истёк»
 // и «Аннулирована» у давно не открытых, после показа кабинета тихо опрашиваем такие eSIM через ту же ручку
 // /esim/api/my (не чаще раза в 6 ч на eSIM, по одной в 1,5 с, до 8 за раз) — 29.11.2026
@@ -1905,7 +1919,7 @@ function mount(app, opts) {
         const rate = await usdRate();
         const [view, usage, topups, cat] = await Promise.all([
           who.getOrderView(o), who.getUsage(o).catch(() => null),
-          isEaId(o) ? esimaccess.listTopups(o, rate).catch(() => []) : [],
+          isEaId(o) ? eaTopups(o, rate) : [],
           catalogNow(),
         ]);
         const owner = emailOfProviderOrder(o);
@@ -2520,7 +2534,7 @@ function mount(app, opts) {
       let found = findProduct(cat, String(b.productId || ""));
       // Пакеты докупки живут не в каталоге, а в списке пополнений конкретной eSIM
       if (!found && parentOrderId && isEaId(parentOrderId) && isEaId(b.productId)) {
-        const tops = await esimaccess.listTopups(parentOrderId, rate).catch(() => []);
+        const tops = await eaTopups(parentOrderId, rate);
         const t = tops.find((x) => x.id === String(b.productId));
         if (t) found = { item: Object.assign({ countries: [], id: t.id }, t), addon: true };
       }
@@ -2607,8 +2621,39 @@ function mount(app, opts) {
       const g = findLocal(id);
       // запоминаем терминал: при переезде ИП → ООО статус и возврат надо спрашивать у того, кто принял платёж
       if (g) { g.order.paymentId = pay.paymentId; g.order.terminal = pay.terminalKey || null; if (useTest) g.order.kassaTest = true; saveLocal(g.orders); }
-      return res.json({ success: true, url: pay.url });
+      return res.json({ success: true, url: pay.url, o: id, t: signOrder(id) });
     } catch (e) { return res.status(500).json({ success: false, message: e.message }); }
+  });
+
+  // Страница eSIM заметила: человек ушёл на оплату и вернулся, а платёж у банка так и не начат
+  // (форма банка закрылась сама — iPhone, кабинет с иконки на экране или из Telegram; s.tutakov 04.12.2026).
+  // Пишем в журнал неудачных оплат и один раз за 2 часа на eSIM — письмо поддержке, чтобы человека не бросили.
+  const _bounceMailed = new Map();
+  app.post("/esim/api/pay/bounce", async (req, res) => {
+    const b = req.body || {};
+    const id = String(b.o || "").slice(0, 40);
+    if (!id || !checkSig(id, b.t)) return res.status(403).json({ success: false });
+    const f = findLocal(id);
+    if (!f) return res.status(404).json({ success: false });
+    const o = f.order;
+    res.json({ success: true });
+    if (o.status !== "pending") return;
+    let st = null; try { st = o.paymentId ? await tbank.getState(o.paymentId, o.terminal) : null; } catch (_) {}
+    const bank = (st && st.Status) || "?";
+    if (tbank.isPaid(bank)) return;
+    const key = o.parentOrderId || o.custKey || id;
+    logPayFail("bounce", o, "форма банка закрылась сама (банк: " + bank + "), человек вернулся на страницу eSIM; " + String(b.how || "").slice(0, 60));
+    if (Date.now() - (_bounceMailed.get(key) || 0) < 2 * 3600e3 || !(opts && opts.sendMail)) return;
+    _bounceMailed.set(key, Date.now());
+    const kate = support.kateMode();
+    const subject = "VOYO eSIM: клиент вернулся со страницы оплаты без оплаты";
+    const text = "Клиент: " + (o.email || o.phone || "—") + "\nПокупка: " + (o.label || "") + (o.parentOrderId ? " (продление)" : "") + ", " + o.priceRub + " ₽\n" +
+      "Статус у банка: " + bank + ". Способ открытия: " + (String(b.how || "") || "обычный") + ".\n\n" +
+      "Странице уже показана кнопка «Открыть оплату в Safari» и ссылка на оплату. Если не оплатит за полчаса — напишите ему." +
+      (o.parentOrderId ? "\nСтраница eSIM: " + (o.base || BASE_URL) + "/esim/my?o=" + encodeURIComponent(o.parentOrderId) + "&t=" + signOrder(o.parentOrderId) : "");
+    opts.sendMail({ to: kate ? support.supportTo() : "director@visa-sc.ru", subject, text })
+      .then((r) => { if (kate && r && r.ok !== false) support.tellKate({ subject, text }); })
+      .catch((x) => console.error("esim bounce mail:", x.message));
   });
 
   // Предрасчёт цены для витрины: проверка промокода, реф-скидки и баланса
@@ -2616,11 +2661,20 @@ function mount(app, opts) {
     const b = req.body || {};
     try {
       const [cat, rate] = await Promise.all([getCatalog(false), usdRate()]);
-      const found = findProduct(cat, String(b.productId || ""));
+      let found = findProduct(cat, String(b.productId || ""));
+      // 05.12.2026: продления eSIM Access живут не в каталоге, а в списке пополнений самой eSIM — так же,
+      // как в /esim/api/pay/start. Раньше тут был 400 «Пакет не найден», и на странице продления
+      // не работали промокоды и бонусы (клиент s.tutakov, 04.12)
+      const parent = b.parent ? String(b.parent).slice(0, 40) : "";
+      if (!found && parent && checkSig(parent, b.t) && isEaId(parent) && isEaId(b.productId)) {
+        const tops = await eaTopups(parent, rate);
+        const t = tops.find((x) => x.id === String(b.productId));
+        if (t) found = { item: Object.assign({ countries: [], id: t.id }, t), addon: true };
+      }
       if (!found) return res.status(400).json({ success: false, message: "Пакет не найден." });
       const email = normEmail(b.email) || readSession(req) || "";
       const who = custKey(email, b.tgChatId);
-      const listPrice = tierRub(retailFor(found.item, rate), b.tier);
+      const listPrice = tierRub(found.addon ? (found.item.priceRub || retailFor(found.item, rate)) : retailFor(found.item, rate), b.tier);
       const gift = giftOffer(b.promo || b.ref, who);
       if (gift) { b.promo = ""; b.ref = ""; b.useBalance = true; }
       const calc = priceWithDiscounts({ listPrice, costRub: costFor(found.item, rate),
