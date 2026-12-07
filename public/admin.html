@@ -2874,17 +2874,27 @@
             const k = { days: days };
             sumK.forEach((key) => { k[key] = sumBlk(blocks, key); });
             const B = k.budget, A = k.ad;
+            // 07.12.2026: числитель и знаменатель каждого коэффициента — по ОДНИМ И ТЕМ ЖЕ блокам,
+            // где этот коэффициент есть. Иначе неделя 30.11–06.12 (30.11 из таблицы + 01–06.12 из
+            // платформы, где нет paid traf conv) давала конверсию 47%: лиды за 7 дней / трафик за 1 день.
+            const sumIf = (cond, fn) => blocks.reduce((a, b) => a + (cond(b) ? fn(b) : 0), 0);
             const T = sumImp(blocks, impT), Cc = sumImp(blocks, impC), U = sumImp(blocks, impU), L = sumImp(blocks, impL);
-            k.atv = T ? B / T : null;
-            k.cv = Cc ? T / Cc * 100 : null;
+            const Batv = sumIf((b) => b.atv, (b) => b.budget || 0);
+            const Tcv = sumIf((b) => b.atv && b.cv, impT);
+            const Basp = sumIf((b) => b.asp, (b) => b.budget || 0);
+            const Uupt = sumIf((b) => b.atv && b.asp, impU), Tupt = sumIf((b) => b.atv && b.asp, impT);
+            const Acpl = sumIf((b) => b.cpl, (b) => b.ad || 0);
+            k.atv = T ? Batv / T : null;
+            k.cv = Cc ? Tcv / Cc * 100 : null;
             k.drr = B ? A / B * 100 : null;
-            k.asp = U ? B / U : null;
-            k.upt = T ? U / T : null;
-            k.cpl = L ? A / L : null;
+            k.asp = U ? Basp / U : null;
+            k.upt = Tupt ? Uupt / Tupt : null;
+            k.cpl = L ? Acpl / L : null;
             // Конверсия трафик→лид при склейке огрызков — взвешенно: traffic блока =
-            // leads / (trafConv/100); k.trafConv = Σleads / Σtraffic. (L уже = Σleads.)
+            // leads / (trafConv/100); k.trafConv = Σleads / Σtraffic — лиды только тех блоков, где есть конверсия.
             const Tr = sumImp(blocks, (b) => { const Lb = impL(b); return b.trafConv ? Lb / (b.trafConv / 100) : 0; });
-            k.trafConv = Tr ? L / Tr * 100 : null;
+            const Ltr = sumIf((b) => b.trafConv && b.cpl, impL);
+            k.trafConv = Tr ? Ltr / Tr * 100 : null;
             // МСК/СПБ-конверсии при склейке — среднее, взвешенное по трафику блока
             // (городских лидов/трафика в таблице нет — точнее не восстановить).
             ["trafConvMsk", "trafConvSpb"].forEach((ck) => {
