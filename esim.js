@@ -2413,8 +2413,27 @@ function mount(app, opts) {
       if (opts && opts.sendMail && g.order.email) {
         const cust = getCustomer(g.order.custKey || g.order.email, false);
         const L = readyLetter(g.order, items, cust && cust.refCode);
-        opts.sendMail({ to: g.order.email, subject: L.subject, html: L.html, text: L.text })
-          .catch((e) => console.error("esim client mail:", e.message));
+        // 08.12.2026: sendMail не бросает ошибку, а возвращает {ok:false}, поэтому сбой письма с QR раньше
+        // нигде не виден. Теперь результат пишется в заказ (qrMailAt / qrMailErr), при сбое три повтора
+        // (2, 10, 30 мин), а если не ушло совсем, поддержке письмо: отправить QR вручную (/sup/resend).
+        const oid = g.order.id, to = g.order.email;
+        const mark = (patch) => { try { const all = readJson(ORDERS_FILE, []), x = all.find((y) => y.id === oid); if (x) { Object.assign(x, patch); writeJson(ORDERS_FILE, all); } } catch (_) {} };
+        const tryQr = (n) => opts.sendMail({ to, subject: L.subject, html: L.html, text: L.text })
+          .catch((e) => ({ ok: false, error: e.message }))
+          .then((r) => {
+            if (r && r.ok !== false) { mark({ qrMailAt: Date.now(), qrMailErr: null }); if (n) console.log("esim client mail: ушло с попытки", n + 1, oid); return; }
+            const err = String((r && r.error) || "ошибка почты").slice(0, 200);
+            console.error("esim client mail: НЕ ушло", oid, to, "попытка", n + 1, err);
+            mark({ qrMailErr: err });
+            const wait = [2, 10, 30][n];
+            if (wait) return void setTimeout(() => tryQr(n + 1), wait * 60e3);
+            const kate = support.kateMode && support.kateMode();
+            opts.sendMail({ to: kate ? support.supportTo() : "director@visa-sc.ru", subject: "VOYO eSIM: письмо с QR не дошло до клиента",
+              text: "Заказ " + oid + " (" + (g.order.label || "") + "), почта " + to + ".\nОшибка: " + err +
+                "\n\nСтраница eSIM клиента: " + (g.order.myUrl || "") + "\nОтправить заново: POST /esim/api/sup/resend {\"order\":\"" + oid + "\"}, или пришлите клиенту ссылку выше." })
+              .catch(() => {});
+          });
+        tryQr(0);
       }
       // Письмо директору об оплате больше не шлём: покупки и попытки видны в панели
       // dev.voyomobile.ru, раздел «Клиенты» (просьба Андрея 20.09.2026).
@@ -3856,9 +3875,27 @@ function mount(app, opts) {
   // очередь писем и чтение ответов из почтового ящика
   setInterval(() => { support.flushQueue(opts && opts.sendMail).catch(() => {}); }, 60000);
   // ответ оператора из письма: в веб-чат он попадает сам, а из бота — досылаем в телеграм
-  support.onOperator((chat, text) => {
-    if (!chat || !chat.tgChatId || !opts || !opts.notifyTelegram) return;
-    opts.notifyTelegram({ chatId: chat.tgChatId, kind: "support", text }).catch(() => {});
+  support.onOperator((chat, text, kind) => {
+    if (!chat || !opts) return;
+    if (chat.tgChatId) {
+      if (opts.notifyTelegram) opts.notifyTelegram({ chatId: chat.tgChatId, kind: "support", text }).catch(() => {});
+      return;
+    }
+    // 08.12.2026: ответ человека в чате на сайте дублируем клиенту письмом. Клиентка в Дубае 07.12 закрыла
+    // сайт, и ответы оператора так и висели в чате, который она больше не открыла.
+    if (kind !== "operator" || !opts.sendMail) return;
+    (async () => {
+      let to = normEmail((String(chat.contact || "").match(/[^\s]+@[^\s]+/) || [])[0] || "");
+      if (!to) {
+        const mine = await ordersByContact(chat.contact, chat.page, chat.vid).catch(() => []);
+        to = normEmail((mine.find((o) => o.email) || {}).email || "");
+      }
+      if (!to) return console.log("esim support: копия ответа не ушла, почты клиента нет, чат", chat.id);
+      const body = "Здравствуйте! Ответ на ваш вопрос в чате на сайте:\n\n" + text +
+        "\n\nОтветить можно на это письмо или в том же чате на сайте.\n\nVOYO mobile";
+      const r = await opts.sendMail({ to, subject: "VOYO mobile: ответ поддержки", text: body, replyTo: support.TO }).catch((e) => ({ ok: false, error: e.message }));
+      console.log("esim support: копия ответа на почту", to, "чат", chat.id, r && r.ok === false ? "ОШИБКА " + r.error : "ок");
+    })().catch((e) => console.error("esim support copy:", e.message));
   });
   setInterval(() => { support.pollMailbox().catch(() => {}); }, 300000); // 08.10.2026: раз в 5 мин (mail.ru отказывал во входе при опросе раз в 45 с); при открытом чате — раз в 2 мин
   setTimeout(() => { support.flushQueue(opts && opts.sendMail).catch(() => {}); support.pollMailbox().catch(() => {}); }, 45000);
@@ -6210,7 +6247,7 @@ function mount(app, opts) {
     via: o.tgChatId ? "бот" : "сайт", brand: o.brand || "voyo", supplier: o.src || null, iccid: o.iccid || null,
     qrPage: !!o.myUrl, clientRefundRub: supClientRefund(o), supplierRefund: o.supplierRefund ? { state: o.supplierRefund.state, usd: o.supplierRefund.refundedUsd || null,
       at: o.supplierRefund.refundedAt || o.supplierRefund.asked || null, mailedAt: o.supplierRefund.mailedAt || null } : null, annulled: o.annulledAt ? o.annulResult || true : null,
-    replacedFrom: (o.replacedFrom || []).length || 0 });
+    replacedFrom: (o.replacedFrom || []).length || 0, qrMail: o.qrMailErr ? "не ушло: " + o.qrMailErr : o.qrMailAt ? "ушло" : null });
   // возвраты клиенту (журнал refunds.json): платёж на несколько eSIM записан на основной заказ, поэтому смотрим и «-2», «-3»
   function supClientRefund(o) {
     const base = String(o.id || "").replace(/-\d+$/, "");

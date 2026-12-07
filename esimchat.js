@@ -150,6 +150,16 @@ function clientMessage({ id, text, page, ua, ip, contact, tgChatId, vid }) {
     list.unshift(chat);
   }
   if (contact) chat.contact = String(contact).slice(0, 120);
+  // 08.12.2026: почту или телефон клиент часто пишет просто сообщением в чат. Раньше contact оставался
+  // пустым, и оператор не мог ответить письмом («почты клиента нет»), а ответ в чате клиент, ушедший
+  // с сайта, не видел. Почта важнее телефона: ею заменяем телефон, телефон берём, только если пусто.
+  {
+    const t = String(text || "");
+    const em = (t.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [])[0];
+    const ph = (t.replace(/[\s()-]/g, "").match(/(?:\+?7|8)\d{10}\b/) || [])[0];
+    if (em && !/@/.test(chat.contact || "")) chat.contact = em.toLowerCase().slice(0, 120);
+    else if (ph && !chat.contact) chat.contact = ph.slice(0, 20);
+  }
   if (tgChatId) chat.tgChatId = String(tgChatId);   // ответ уйдёт человеку в телеграм
   // браузер покупателя: по нему находим его заказы, даже если контакт не оставлен (12.10.2026)
   if (vid) chat.vid = String(vid).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
@@ -174,11 +184,14 @@ function operatorMessage(id, text, by) {   // by — кто ответил че�
   if (!chat) return null;
   const clean = String(text || "").slice(0, 4000).trim();
   if (!clean) return null;
+  // 08.12.2026: тот же ответ второй раз за 15 минут не дублируем (07.12 клиентке в Дубае один текст ушёл дважды)
+  const dup = chat.messages.slice(-6).some((m) => m.from === "operator" && m.text === clean && Date.now() - m.ts < 15 * 60e3);
+  if (dup) { console.log("esim support: повтор ответа оператора пропущен", chat.id); return chat; }
   chat.messages.push(Object.assign({ from: "operator", text: clean, ts: Date.now() }, by ? { by: String(by).slice(0, 40) } : {}));
   chat.lastAt = Date.now();
   saveChats(list);
   console.log("esim support: ответ оператора в чат", chat.id);
-  if (_onOperator) { try { _onOperator(chat, clean); } catch (e) { console.error("esim support hook:", e.message); } }
+  if (_onOperator) { try { _onOperator(chat, clean, "operator"); } catch (e) { console.error("esim support hook:", e.message); } }
   return chat;
 }
 
@@ -194,7 +207,7 @@ function botMessage(id, text, flag) {
   if (flag) chat[flag] = Date.now();
   chat.lastAt = Date.now();
   saveChats(list);
-  if (_onOperator) { try { _onOperator(chat, clean); } catch (e) { console.error("esim support hook:", e.message); } }
+  if (_onOperator) { try { _onOperator(chat, clean, "bot"); } catch (e) { console.error("esim support hook:", e.message); } }
   return chat;
 }
 
