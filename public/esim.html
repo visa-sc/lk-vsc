@@ -425,6 +425,11 @@
   .covbox .rg .rl{font-size:13px;line-height:1.6;color:#3a4356;}
   .cov b{color:var(--ink);}
   .steps{background:#f4f9fd;border:1px solid #ddedf7;border-radius:16px;padding:14px 16px;margin-bottom:18px;}
+  /* 09.12.2026: две строки вместо блока «Установка» */
+  .facts{display:flex;flex-direction:column;gap:10px;margin:2px 0 18px;padding:0 2px;}
+  .fct{display:flex;align-items:center;gap:11px;font-size:13.5px;line-height:1.35;font-weight:600;color:#2a3546;}
+  .fct .fi{flex:none;width:28px;height:28px;border-radius:9px;background:#eaf4fb;color:var(--accent-d,#1d6f9e);display:flex;align-items:center;justify-content:center;}
+  .fct .fi svg{width:15px;height:15px;}
   .steps .h{font-size:11px;font-weight:800;color:var(--accent-d);text-transform:uppercase;letter-spacing:.06em;margin-bottom:9px;}
   .steps .st{display:flex;gap:10px;font-size:13px;line-height:1.55;margin-bottom:7px;color:#3a4356;}
   .steps .st:last-child{margin-bottom:0;}
@@ -636,12 +641,10 @@
     <div class="rupick" id="mRuPick" hidden>Рекомендуем для Битрикс, amoCRM и др. российских сервисов в Китае</div>
     <div class="specs" id="mSpecs"></div>
     <div class="cov" id="mCov"></div>
-    <div class="steps">
-      <div class="h">Установка</div>
-      <div class="st"><div class="n">1</div><div>После оплаты пришлём QR-код на почту, он же будет в «Мои eSIM».</div></div>
-      <div class="st"><div class="n">2</div><div>Настройки → Сотовая связь → Добавить eSIM → сканировать QR.</div></div>
-      <div class="st"><div class="n">3</div><div>В поездке включите «Роуминг данных» для линии eSIM — интернет заработает сам.</div></div>
-      <div class="st"><div class="n">!</div><div>Перенести eSIM на другой телефон потом нельзя: ставьте её сразу на тот, с которым поедете.</div></div>
+    <!-- 09.12.2026, Андрей: вместо 4 шагов установки — две строки; подробная инструкция есть на странице eSIM и в письме с QR -->
+    <div class="facts">
+      <div class="fct"><span class="fi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3M21 14v.01M14 21h.01M17 21h4v-4"/></svg></span><span>QR придёт сразу после оплаты</span></div>
+      <div class="fct"><span class="fi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="3"/><path d="M11 18.5h2"/></svg></span><span>Ставится на один телефон, с которым поедете</span></div>
     </div>
     <div class="ok" id="mOk"></div>
     <div class="promo" id="mPromoWrap" style="display:none">
