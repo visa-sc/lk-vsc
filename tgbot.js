@@ -814,10 +814,22 @@ async function showMy(chatId) {
       { reply_markup: { inline_keyboard: [[{ text: "🌍 Купить eSIM", callback_data: "home" }]] } });
   }
   const num = (o) => (o.groupOf ? " · eSIM " + (String(o.id).split("-").pop()) : (Number(o.qty) > 1 ? " · eSIM 1" : ""));
+  // 09.12.2026: одна eSIM — одна кнопка, как в кабинете на сайте. Продления (parentOrderId) раньше шли
+  // отдельными кнопками с тем же названием; теперь сворачиваются в кнопку самой eSIM. Закончившиеся — внизу.
+  const groups = [], byKey = {};
+  for (const o of mine.slice().sort((a, b) => (b.paidAt || b.ts || 0) - (a.paidAt || a.ts || 0))) {
+    const k = o.parentOrderId || o.mmOrderId || o.id;
+    if (!byKey[k]) { byKey[k] = { o, last: o.paidAt || o.ts || 0 }; groups.push(byKey[k]); }
+    if (!o.parentOrderId) byKey[k].o = o;   // название и ссылка — у самой eSIM, не у продления
+  }
+  const top = groups.slice(0, 10).map((g) => g.o);
   // 29.11.2026: по-русски с флагом, как в кабинете на сайте; истёкшие и аннулированные помечены
-  const pl = planOf(mine.slice(0, 8));
-  const rows = mine.slice(0, 8).map((o, i) => { const p = pl[i];
-    const name = p ? (flagOf(p.cc) ? flagOf(p.cc) + " " : "") + p.text + (p.cancelled ? " · аннулирована" : p.expired ? " · срок истёк" : "") : (o.label || "eSIM");
+  const pl = planOf(top);
+  const ended = (p) => p && (p.cancelled || p.expired || p.usedUp);
+  const order = top.map((o, i) => i).sort((a, b) => (ended(pl[a]) ? 1 : 0) - (ended(pl[b]) ? 1 : 0) || a - b);
+  const rows = order.map((i) => { const o = top[i], p = pl[i];
+    const name = p ? (ended(p) ? "" : (flagOf(p.cc) ? flagOf(p.cc) + " " : "")) + p.text +
+      (p.cancelled ? " · аннулирована" : p.expired ? " · срок истёк" : p.usedUp ? " · трафик закончился" : "") : (o.label || "eSIM");
     return [{ text: name.slice(0, 58) + num(o), callback_data: "m:" + o.id }]; });
   rows.push([{ text: "＋ Купить ещё eSIM", callback_data: "home" }]);
   if (getState(chatId).productId) rows.push([{ text: "‹ Вернуться к оплате", callback_data: "back:pay" }]);
@@ -827,7 +839,7 @@ async function showMy(chatId) {
 // Название пакета по-русски берём у esim.js (он уже загружен сервером); нет — прежняя подпись
 function planOf(list) { try { return require("./esim").planOfOrders(list); } catch (_) { return []; } }
 function flagOf(cc) { return /^[A-Z]{2}$/.test(cc || "") ? String.fromCodePoint(...cc.split("").map((c) => 127397 + c.charCodeAt(0))) : ""; }
-async function showMyOne(chatId, localId) {
+async function showMyOne(chatId, localId, allTops) {
   const o = myOrders(chatId).find((x) => x.id === localId);
   if (!o) return showMy(chatId);
   const u = new URL(o.myUrl);
@@ -867,11 +879,15 @@ async function showMyOne(chatId, localId) {
   const rows = [];
   // Продление тут же, без ухода на сайт: топапы ложатся на ту же eSIM,
   // переустанавливать её не нужно.
-  (j.topups || []).slice(0, 5).forEach((t) => {
+  // 09.12.2026: как на сайте — три варианта, остальные по кнопке «Ещё N вариантов»
+  const tops = j.topups || [], FOLD = 3, fold = !allTops && tops.length > FOLD + 1;
+  (fold ? tops.slice(0, FOLD) : tops).forEach((t) => {
     const vol = t.unlimited ? "безлимит" : RU(t.dataGb) + " ГБ";
     rows.push([{ text: "＋ " + vol + " · " + RU(t.days) + " дн. · " + RU(t.priceRub) + " ₽",
       callback_data: "tp:" + localId + ":" + t.id }]);
   });
+  if (fold) { const n = tops.length - FOLD;
+    rows.push([{ text: "Ещё " + n + " " + plural(n, ["вариант", "варианта", "вариантов"]) + " ▾", callback_data: "mall:" + localId }]); }
   if (over || cancelled) rows.push([{ text: "🌍 Купить новый пакет", callback_data: "home" }]);
   if (!cancelled) rows.push([{ text: "📲 Установка и QR-код", url: o.myUrl }]);
   rows.push([{ text: "‹ Мои eSIM", callback_data: "my" }, { text: "🌍 Другая страна", callback_data: "home" }]);
@@ -1244,6 +1260,7 @@ async function onCallback(q) {
   }
   if (data.indexOf("buy:") === 0) return startBuy(chatId, data.slice(4));
   if (data.indexOf("m:") === 0) return showMyOne(chatId, data.slice(2));
+  if (data.indexOf("mall:") === 0) return showMyOne(chatId, data.slice(5), true);
   if (data.indexOf("cov:") === 0) return showCoverage(chatId, data.slice(4));
   if (data.indexOf("tp:") === 0) {
     const [, localId, productId] = data.split(":");
@@ -1277,15 +1294,20 @@ async function onIssued(order, n, total) {
   const o = (j && j.order) || {};
   // 22.11.2026: человек читает это с того же телефона — сканировать QR нечем. Главное — кнопка
   // «Установить» (страница eSIM: на iPhone установка в один тап), QR — для второго экрана.
-  const lpa = o.lpa ? "\n\nВручную: <code>" + esc(o.lpa) + "</code>" : "";
+  // 09.12.2026: на iPhone (iOS 26) ручной ввод — «Использовать QR-код» → «Ввести данные вручную», два поля
+  const lpa = o.smdp && o.activationCode
+    ? "\n\nВручную на iPhone: «Использовать QR-код» → «Ввести данные вручную».\nSM-DP+: <code>" + esc(o.smdp) + "</code>\nКод: <code>" + esc(o.activationCode) + "</code>" +
+      (o.lpa ? "\nAndroid: <code>" + esc(o.lpa) + "</code>" : "")
+    : (o.lpa ? "\n\nВручную: <code>" + esc(o.lpa) + "</code>" : "");
+  const ruLabel = o.plan || order.label || "";
   const instKb = { inline_keyboard: [[{ text: "📲 Установить eSIM" + (total > 1 ? " " + n : ""), url: order.myUrl }]] };
   const caption = total > 1
     ? (n === 1
-      ? "<b>eSIM 1 из " + total + ": для вас</b>\n" + esc(order.label || "") +
+      ? "<b>eSIM 1 из " + total + ": для вас</b>\n" + esc(ruLabel) +
         "\n\nНажмите «Установить» на своём телефоне. Остальные eSIM ниже перешлите спутникам: каждая ставится на свой телефон."
-      : "<b>eSIM " + n + " из " + total + ": для спутника</b>\n" + esc(order.label || "") +
+      : "<b>eSIM " + n + " из " + total + ": для спутника</b>\n" + esc(ruLabel) +
         "\n\nНе ставьте у себя: перешлите это сообщение спутнику, он нажмёт «Установить» на своём телефоне.") + lpa
-    : "<b>✅ Ваша eSIM готова</b>\n" + esc(order.label || "") +
+    : "<b>✅ Ваша eSIM готова</b>\n" + esc(ruLabel) +
       "\n\nНа этом телефоне: кнопка «Установить» ниже.\nНа другом: отсканируйте этот QR." + lpa;
   const sent = await sendQr(chatId, o.qrDataUrl, caption, false, instKb);
   // QR картинкой не ушёл — то же сообщение текстом, с той же кнопкой

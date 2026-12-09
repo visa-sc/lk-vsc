@@ -1626,9 +1626,11 @@ function noteExpiry(orderId, usage, cancelled) {
   const ex = usage.expired ? (usage.expiredAt || new Date().toISOString()) : null;
   const ends = usage.packages.map((x) => x.expiresAt && (x.activatedAt || Number(x.usedMb) > 0) ? x.expiresAt : null).filter(Boolean).sort().slice(-1)[0] || null;
   const prev = all[orderId] || {};
+  // 09.12.2026: известную дату окончания не затираем пустой (поставщик после конца пакета её больше не отдаёт)
+  const ends2 = ends || prev.ends || null;
   const uu = !!usage.usedUp;
-  if (prev.expired === !!ex && prev.ends === ends && !!prev.usedUp === uu) { if (Date.now() - (prev.ts || 0) > 6 * 3600e3) { prev.ts = Date.now(); writeJson(EXPIRY_FILE, all); } return; }
-  all[orderId] = Object.assign({ expired: !!ex, ends, ts: Date.now() }, uu ? { usedUp: true } : {});
+  if (prev.expired === !!ex && prev.ends === ends2 && !!prev.usedUp === uu) { if (Date.now() - (prev.ts || 0) > 6 * 3600e3) { prev.ts = Date.now(); writeJson(EXPIRY_FILE, all); } return; }
+  all[orderId] = Object.assign({ expired: !!ex, ends: ends2, ts: Date.now() }, uu ? { usedUp: true } : {});
   writeJson(EXPIRY_FILE, all);
 }
 function expiredOf(orderId, exp) {
@@ -1874,8 +1876,11 @@ function mount(app, opts) {
   function markExpiry(usage, boughtTs, days) {
     if (!usage || !Array.isArray(usage.packages)) return usage;
     const now = Date.now();
-    if (!usage.packages.length && usage.installed && boughtTs && now - Number(boughtTs) > Math.max(3, Number(days) || 0) * 864e5) {
-      usage.expired = true; usage.expiredAt = null; usage.gone = true; return usage;
+    // 09.12.2026: MobiMatter после конца пакета отдаёт пустой список И «не установлена» (status Available) —
+    // японская eSIM Андрея показалась «Ждёт установки» с развёрнутым QR. Поэтому пустой список через срок
+    // пакета — «закончилась» без оглядки на installed, а для показа считаем её установленной (QR свёрнут).
+    if (!usage.packages.length && boughtTs && now - Number(boughtTs) > Math.max(3, Number(days) || 0) * 864e5) {
+      usage.expired = true; usage.expiredAt = null; usage.gone = true; usage.installed = true; return usage;
     }
     usage.packages.forEach((p) => {
       // только для начатых пакетов: у неактивированной eSIM в этом поле у части
@@ -7134,7 +7139,10 @@ function planOfOrders(list) {
   return (list || []).map((o) => {
     const r = planRu((cat.products || []).find((x) => x.id === o.productId), o.label);
     const x = exp[o.parentOrderId || o.mmOrderId] || null;
-    return { text: r.text, cc: r.cc, cancelled: !!(x && x.cancelled), expired: expiredOf(o.parentOrderId || o.mmOrderId, exp) };
+    // 09.12.2026: аннулированная у нас (annulledAt) и «трафик закончился» — как в кабинете на сайте
+    const base = o.parentOrderId ? readJson(ORDERS_FILE, []).find((y) => y.mmOrderId === o.parentOrderId && !y.parentOrderId) : o;
+    const cancelled = !!(x && x.cancelled) || !!(base && base.annulledAt);
+    return { text: r.text, cc: r.cc, cancelled, expired: cancelled || expiredOf(o.parentOrderId || o.mmOrderId, exp), usedUp: !cancelled && !!(x && x.usedUp) };
   });
 }
 module.exports = { mount, planOfOrders, _tsim: tsim, _ea: esimaccess };
