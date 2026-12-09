@@ -80,14 +80,14 @@
     ".va-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}" +
     "@media(max-width:560px){.va-grid{grid-template-columns:1fr;}}" +
     ".va-ovl{position:fixed;inset:0;z-index:1000;background:rgba(18,28,42,.5);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);" +
-      "display:flex;align-items:flex-end;justify-content:center;opacity:0;transition:opacity .2s ease;}" +
+      "display:flex;align-items:center;justify-content:center;padding:20px 16px;opacity:0;transition:opacity .2s ease;}" +   // 09.12.2026: по центру (Андрей)
     ".va-ovl.on{opacity:1;}" +
-    "@media(min-width:640px){.va-ovl{align-items:center;padding:24px;}}" +
-    ".va-sheet{background:#fff;width:100%;max-width:420px;max-height:92vh;overflow-y:auto;border-radius:28px 28px 0 0;position:relative;" +
-      "padding:26px 22px calc(22px + env(safe-area-inset-bottom));transform:translateY(40px);transition:transform .26s cubic-bezier(.2,.9,.3,1);" +
+    "@media(min-width:640px){.va-ovl{padding:24px;}}" +
+    ".va-sheet{background:#fff;width:100%;max-width:420px;max-height:88vh;overflow-y:auto;border-radius:28px;position:relative;" +
+      "padding:26px 22px 22px;transform:translateY(10px) scale(.97);transition:transform .26s cubic-bezier(.2,.9,.3,1);" +
       "font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#16202e;-webkit-font-smoothing:antialiased;}" +
     ".va-ovl.on .va-sheet{transform:none;}" +
-    "@media(min-width:640px){.va-sheet{border-radius:28px;padding-bottom:22px;}}" +
+
     ".va-x{position:absolute;top:14px;right:14px;width:32px;height:32px;border-radius:50%;border:0;cursor:pointer;background:#f0f3f7;color:#8b93a5;" +
       "font-size:15px;line-height:1;display:flex;align-items:center;justify-content:center;}" +
     ".va-ico{width:56px;height:56px;border-radius:14px;display:block;margin:0 0 14px;box-shadow:0 8px 20px -10px rgba(22,32,46,.6);}" +
