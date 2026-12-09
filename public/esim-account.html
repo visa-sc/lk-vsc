@@ -211,7 +211,7 @@
   .card.esim .dt{font-size:12.5px;color:var(--mut);white-space:nowrap;}
   .card.esim .expl{font-size:13px;color:var(--mut);font-weight:600;}
   .card.esim.exp .t{color:#5d6b7a;}
-  .card.esim.exp .t .fl{filter:grayscale(.6);opacity:.7;}
+  .card.esim.exp .t .fl{display:none;}   /* 09.12.2026: у закончившихся и аннулированных флаг не показываем (Андрей) */
   .rcode{font:inherit;font-weight:800;letter-spacing:.06em;color:#fff;background:rgba(255,255,255,.12);cursor:pointer;
     border:1px dashed rgba(255,255,255,.55);border-radius:9px;padding:3px 9px;margin-left:4px;position:relative;overflow:hidden;}
   .rcode::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:40%;
@@ -377,13 +377,16 @@
       // и дата покупки в одной строке, у истёкшей вместо кнопки «Срок истёк», у аннулированной — «Аннулирована».
       // 29.11.2026: размытый флаг фоном убран (на телефоне выглядел красным пятном) — белая карточка, флаг у названия
       var flagOf = function(cc){ return /^[A-Z]{2}$/.test(cc||"") ? String.fromCodePoint.apply(null, cc.split("").map(function(c){ return 127397 + c.charCodeAt(0); })) : ""; };
+      // 09.12.2026: действующие сверху, закончившиеся и аннулированные ниже (порядок внутри групп прежний)
+      var ended = function(s){ return s.expired || s.cancelled || s.usedUp ? 1 : 0; };
+      j.esims = j.esims.map(function(s, k){ return [s, k]; }).sort(function(a, b){ return ended(a[0]) - ended(b[0]) || a[1] - b[1]; }).map(function(x){ return x[0]; });
       j.esims.forEach(function(s, i){
         var a = document.createElement("a");
-        a.className="card esim" + (s.expired ? " exp" : ""); a.href=keepEmbed(s.url);
+        a.className="card esim" + (s.expired || s.cancelled || s.usedUp ? " exp" : ""); a.href=keepEmbed(s.url);
         a.style.animationDelay = Math.min(i, 6) * 0.05 + "s";
         var f = flagOf(s.cc);
         a.innerHTML = '<div class="t">'+(f ? '<span class="fl">'+f+'</span>' : '')+esc(s.plan||s.label||"eSIM")+(s.topup?'<span class="tag">продление</span>':'')+'</div>'+
-          '<div class="row">'+(s.cancelled ? '<span class="expl">Аннулирована</span>' : s.expired ? '<span class="expl">Срок истёк</span>' : '<span class="go2">Открыть QR и остаток</span>')+
+          '<div class="row">'+(s.cancelled ? '<span class="expl">Аннулирована</span>' : s.expired ? '<span class="expl">Срок истёк</span>' : s.usedUp ? '<span class="expl">Трафик закончился</span>' : '<span class="go2">Открыть QR и остаток</span>')+
           '<span class="dt">'+fmt(s.ts)+'</span></div>';
         host.appendChild(a);
       });

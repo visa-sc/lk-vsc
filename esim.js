@@ -871,7 +871,9 @@ const esimaccess = {
       eid: e.eid || null,   // чип eSIM телефона: разные EID — разные устройства (08.10.2026)
       status: e.esimStatus || e.smdpStatus || null, iccid: e.iccid || null,
       suspended: String(e.esimStatus || "").toUpperCase() === "SUSPENDED",
-      canceled: String(e.esimStatus || "").toUpperCase() === "CANCEL",
+      canceled: /^(CANCEL|REVOKED)$/.test(String(e.esimStatus || "").toUpperCase()),
+      // 09.12.2026: весь трафик израсходован (USED_UP) — в кабинете «Трафик закончился», серым и без флага
+      usedUp: String(e.esimStatus || "").toUpperCase() === "USED_UP",
       // профиль стёрт с телефона; по справке eSIM Access его можно поставить заново
       // по тому же QR на том же телефоне (на другой — нельзя). 19.10.2026
       deleted: st === "DELETED" && String(e.esimStatus || "").toUpperCase() !== "CANCEL",
@@ -1624,8 +1626,9 @@ function noteExpiry(orderId, usage, cancelled) {
   const ex = usage.expired ? (usage.expiredAt || new Date().toISOString()) : null;
   const ends = usage.packages.map((x) => x.expiresAt && (x.activatedAt || Number(x.usedMb) > 0) ? x.expiresAt : null).filter(Boolean).sort().slice(-1)[0] || null;
   const prev = all[orderId] || {};
-  if (prev.expired === !!ex && prev.ends === ends) { if (Date.now() - (prev.ts || 0) > 6 * 3600e3) { prev.ts = Date.now(); writeJson(EXPIRY_FILE, all); } return; }
-  all[orderId] = { expired: !!ex, ends, ts: Date.now() };
+  const uu = !!usage.usedUp;
+  if (prev.expired === !!ex && prev.ends === ends && !!prev.usedUp === uu) { if (Date.now() - (prev.ts || 0) > 6 * 3600e3) { prev.ts = Date.now(); writeJson(EXPIRY_FILE, all); } return; }
+  all[orderId] = Object.assign({ expired: !!ex, ends, ts: Date.now() }, uu ? { usedUp: true } : {});
   writeJson(EXPIRY_FILE, all);
 }
 function expiredOf(orderId, exp) {
@@ -1642,7 +1645,10 @@ function enrichList(list, cat) {
     const id = decodeURIComponent(((String(it.url || "").match(/[?&]o=([^&]+)/) || [])[1]) || "");
     const o = orders.find((x) => x.mmOrderId === id && !x.parentOrderId) || {};
     const r = planRu(((cat && cat.products) || []).find((x) => x.id === o.productId), o.label || it.label);
-    return Object.assign({}, it, { plan: r.text, cc: r.cc, expired: expiredOf(id, exp), cancelled: !!(exp[id] && exp[id].cancelled), oid: id });
+    // 09.12.2026: аннулированная у нас (annulledAt: возврат, замена) — тоже «Аннулирована», не ждём опроса поставщика
+    const cancelled = !!(exp[id] && exp[id].cancelled) || !!o.annulledAt;
+    return Object.assign({}, it, { plan: r.text, cc: r.cc, expired: cancelled || expiredOf(id, exp), cancelled,
+      usedUp: !cancelled && !!(exp[id] && exp[id].usedUp), oid: id });
   });
 }
 // Продления eSIM Access: список запоминаем на 10 минут, при сбое поставщика берём последний удачный (до суток).
@@ -1925,7 +1931,8 @@ function mount(app, opts) {
         const owner = emailOfProviderOrder(o);
         const first0 = readJson(ORDERS_FILE, []).find((x) => x.mmOrderId === o && !x.parentOrderId) || {};
         const prod0 = ((cat && cat.products) || []).find((x) => x.id === first0.productId);
-        markExpiry(usage, first0.ts, prod0 && prod0.days); noteExpiry(o, usage);
+        const cancelled0 = !!(usage && usage.canceled) || !!first0.annulledAt;   // 09.12.2026
+        markExpiry(usage, first0.ts, prod0 && prod0.days); noteExpiry(o, usage, cancelled0);
         const plan0 = planRu(prod0, first0.label || view.title);
         if (owner) setSession(res, owner);
         return res.json({
@@ -1933,8 +1940,8 @@ function mount(app, opts) {
           conv: convPayload(orderByProviderId(o)), seat: seatOf(o), acc: owner ? { e: owner, t: signEmail(owner) } : null, ref: refOf(owner, req),
           order: { id: o, state: "Completed", title: view.title, operator: publicOperator(view.operator), qrDataUrl: view.qrDataUrl,
             lpa: view.lpa, activationCode: view.activationCode, smdp: view.smdp, apn: view.apn, iccid: view.iccid,
-            plan: plan0.text, cc: plan0.cc },
-          usage, topups: (usage && usage.expired) ? [] : topups,
+            plan: plan0.text, cc: plan0.cc, cancelled: cancelled0 },
+          usage, topups: (cancelled0 || (usage && usage.expired)) ? [] : topups,
         });
       } catch (e) {
         const nf = Number(e.tsimCode) === 1006 || Number(e.eaCode) === 310272;

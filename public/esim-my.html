@@ -348,6 +348,27 @@
   .st.warn{background:rgba(255,214,120,.22);border-color:rgba(255,214,120,.38);}
   .st.ok{background:rgba(110,224,170,.24);border-color:rgba(110,224,170,.4);}
   .st.bad{background:rgba(255,120,120,.26);border-color:rgba(255,120,120,.4);}
+  /* 09.12.2026: фон карточки eSIM — затемнённый флаг страны (Андрей). Флаг из /flags (flag-icons, MIT, у нас на сервере),
+     поверх тёмная вуаль сверху вниз и у цифры остатка, чтобы белый текст читался и на светлых флагах (Япония, Корея).
+     Медленно «дышит» (24 с), без движения при reduced-motion. Регион без флага и сбой загрузки — прежняя синяя карта. */
+  .sim .simbg{position:absolute;inset:0;z-index:0;pointer-events:none;opacity:0;transition:opacity .6s ease;overflow:hidden;border-radius:inherit;}
+  .sim .simbg i{position:absolute;top:-14%;bottom:-14%;left:-8%;right:-40%;background-size:cover;background-position:center;
+    filter:saturate(1.3) brightness(.86) contrast(1.04);transform:scale(1.04);animation:flagdrift 24s ease-in-out infinite alternate;}
+  .sim .simbg::after{content:"";position:absolute;inset:0;
+    background:
+      radial-gradient(55% 45% at 100% 0%, rgba(255,255,255,.16) 0%, rgba(255,255,255,0) 70%),
+      linear-gradient(180deg, rgba(5,11,21,0) 45%, rgba(5,11,21,.55) 100%),
+      linear-gradient(104deg, rgba(5,11,21,.9) 0%, rgba(5,11,21,.76) 38%, rgba(5,11,21,.54) 72%, rgba(5,11,21,.46) 100%);}
+  .sim.flagged{background:#0a1524 !important;box-shadow:0 2px 4px rgba(6,13,24,.1),0 30px 60px -26px rgba(6,13,24,.7),inset 0 0 0 1px rgba(255,255,255,.08) !important;}
+  .sim.flagged .simbg{opacity:1;}
+  .sim.flagged::after{opacity:.5;}
+  .sim.flagged .bal .v,.sim.flagged .bal .of,.sim.flagged .term,.sim.flagged .pkname{text-shadow:0 1px 14px rgba(0,0,0,.45);}
+  .sim.flagged .refresh{background:rgba(6,13,24,.38);border-color:rgba(255,255,255,.24);}
+  .sim.flagged .refresh:hover{background:rgba(6,13,24,.52);}
+  .sim.flagged .bar{background:rgba(255,255,255,.2);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);}
+  .sim.flagged.over .simbg i{filter:grayscale(1) brightness(.5);animation:none;}
+  @keyframes flagdrift{from{transform:scale(1.04) translate(0,0)}to{transform:scale(1.14) translate(-2.5%,1.5%)}}
+  @media(prefers-reduced-motion:reduce){.sim .simbg i{animation:none;}}
   /* карточки и панели: белые, воздушные, тонкая линия */
   .panel,.card{border-color:rgba(15,27,44,.06);border-radius:24px;box-shadow:var(--sh);}
   .panel{padding:20px 20px;}
@@ -434,6 +455,7 @@
   <div id="main" style="display:none;">
     <div class="seat" id="seat" hidden></div>
     <div class="sim">
+      <div class="simbg" aria-hidden="true"><i id="simFlag"></i></div>
       <div class="head">
         <div class="bal">
           <div class="v" id="balV"></div>
@@ -571,6 +593,16 @@
   var EMBED = qs.get("embed") === "1";
   if(EMBED) document.body.classList.add("embed");
   function el(id){ return document.getElementById(id); }
+  // 09.12.2026: затемнённый флаг страны фоном карточки eSIM; картинку сперва грузим, потом показываем (без мигания)
+  function setFlagBg(cc, over){
+    var sim = document.querySelector(".sim"), f = el("simFlag");
+    if(!sim || !f) return;
+    sim.classList.toggle("over", !!over);
+    if(!/^[A-Z]{2}$/.test(cc || "") || sim.getAttribute("data-cc") === cc) return;
+    var url = "https://voyotravel.ru/flags/" + cc.toLowerCase() + ".svg", img = new Image();   // один адрес для всех доменов: на visa-sc.ru /flags не проксируется
+    img.onload = function(){ f.style.backgroundImage = "url(" + url + ")"; sim.setAttribute("data-cc", cc); sim.classList.add("flagged"); };
+    img.src = url;
+  }
   function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];}); }
   var RU = function(n){ return (Math.round(Number(n)||0)).toLocaleString("ru-RU"); };
   function gb(mb){ var g = mb/1024; return g >= 10 ? String(Math.round(g)) : String(Math.round(g*10)/10).replace(".", ","); }
@@ -594,6 +626,7 @@
     var chip = el("stChip");
     var over = !!(u && u.expired) || !!o.cancelled;
     // аннулирована у поставщика: деньги вернули, QR и продления не показываем (29.11.2026)
+    setFlagBg(o.cc, over);
     if(o.cancelled){ chip.textContent="Аннулирована"; chip.className="st bad"; }
     else if(over){ chip.textContent="Пакет закончился"; chip.className="st bad"; }
     else if(u && u.suspended){ chip.textContent="Приостановлена"; chip.className="st bad"; }
