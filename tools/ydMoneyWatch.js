@@ -2,7 +2,7 @@
 // Сторож «Директ встал из-за денег» (Андрей 09.12.2026, после простоя 11:48–14:30 МСК: все 21 кампания,
 // «Средства на счёте закончились», хотя овердрафт был доступен).
 // Читает журнал остановок .ydStopLog.json (его каждые 3 минуты пишет server.js, ydRunCheck) и сразу шлёт
-// письмо Андрею и Андрею Петрову: какие кампании встали, с какого времени, остаток счёта и доступный овердрафт.
+// письмо Андрею Петрову (только ему — решение Андрея 09.12.2026): какие кампании встали, с какого времени, остаток счёта и доступный овердрафт.
 // Когда все вставшие кампании снова пошли — второе письмо «снова работает», с длительностью простоя.
 // Только чтение API Директа. Состояние — .ydMoneyWatch.json. Первый запуск только запоминает старые события.
 //   cron: */3 * * * *  cd /var/www/voyo && node tools/ydMoneyWatch.js
@@ -12,7 +12,7 @@ process.chdir("/var/www/voyo");
 require("/var/www/voyo/node_modules/dotenv").config({ path: "/var/www/voyo/.env", quiet: true });
 const fs = require("fs");
 const DRY = process.argv.includes("--dry");
-const TO = "director@visa-sc.ru, ap@spt1.ru";
+const TO = "ap@spt1.ru";   // 09.12.2026, Андрей: письма только Петрову, ему не надо
 const LOG = "/var/www/voyo/.ydStopLog.json", ST = "/var/www/voyo/.ydMoneyWatch.json";
 const MONEY = /средств|денег|баланс|оплат/i;
 const msk = (t) => new Date(t + 3 * 3600e3).toISOString().slice(0, 16).replace("T", " ").replace(/^(\d+)-(\d+)-(\d+)/, "$3.$2.$1");
