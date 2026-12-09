@@ -867,8 +867,11 @@ async function showMyOne(chatId, localId, allTops) {
   // пакета остаток снова «полный». Срок кончился — так и пишем, цифру не показываем.
   const over = Boolean(j.usage && j.usage.expired);
   const daily = Boolean(j.usage && j.usage.daily);
+  // 09.12.2026: весь трафик израсходован, а срок ещё идёт — не «0 МБ из 1 ГБ», а понятно и с выходом
+  const usedUp = !over && Boolean(j.usage && j.usage.usedUp || (total && left <= 0));
   const body = over
     ? "Пакет закончился" + (exp ? " " + day(exp) : "") + ".\neSIM остаётся в телефоне, для интернета нужен новый пакет.\n"
+    : usedUp ? "<b>Трафик закончился.</b>\nДокупите гигабайты ниже: они добавятся на эту же eSIM.\n" + (exp ? "Срок до: <b>" + day(exp) + "</b>\n" : "")
     : (total
         ? "Осталось" + (daily ? " на сегодня" : "") + ": <b>" + gb(left) + "</b> из " + gb(total, false) + (daily ? " в день" : "") + "\n"
         : "Пакет ещё не активирован.\n") +

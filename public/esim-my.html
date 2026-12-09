@@ -673,6 +673,7 @@
     setFlagBg(o.cc, over);
     if(o.cancelled){ chip.textContent="Аннулирована"; chip.className="st bad"; }
     else if(over){ chip.textContent="Пакет закончился"; chip.className="st bad"; }
+    else if(u && (u.usedUp || ((u.packages||[]).length && (u.packages||[]).every(function(p){ return p.totalMb && p.totalMb - (p.usedMb||0) <= 0; })))){ chip.textContent="Трафик закончился"; chip.className="st warn"; }
     else if(u && u.suspended){ chip.textContent="Приостановлена"; chip.className="st bad"; }
     else if(u && u.installed){ chip.textContent="Установлена"; chip.className="st ok"; }
     else { chip.textContent="Ждёт установки"; chip.className="st warn"; }
@@ -695,6 +696,12 @@
       el("balV").innerHTML = "Пакет закончился";
       el("balOf").textContent = exp ? ("Срок действия истёк "+fmtD(exp)+" · eSIM остаётся в телефоне, нужен новый пакет")
                                     : "eSIM остаётся в телефоне, нужен новый пакет";
+      el("bar").style.width = "0%";
+    } else if(total>0 && (u.usedUp || rem <= 0)){
+      // 09.12.2026: трафик израсходован, срок идёт — понятный текст вместо «0 МБ», продление ниже
+      el("balV").className = "v txt";
+      el("balV").innerHTML = "Трафик закончился";
+      el("balOf").textContent = (j.topups && j.topups.length) ? "Докупите гигабайты ниже: они добавятся на эту же eSIM." : "Для интернета возьмите новую eSIM.";
       el("bar").style.width = "0%";
     } else if(total>0){
       var rv = vol(rem, true);
