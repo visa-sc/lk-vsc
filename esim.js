@@ -2647,7 +2647,7 @@ function mount(app, opts) {
   // Страница eSIM заметила: человек ушёл на оплату и вернулся, а платёж у банка так и не начат
   // (форма банка закрылась сама — iPhone, кабинет с иконки на экране или из Telegram; s.tutakov 04.12.2026).
   // Пишем в журнал неудачных оплат и один раз за 2 часа на eSIM — письмо поддержке, чтобы человека не бросили.
-  const _bounceMailed = new Map();
+  const _bounceMailed = new Map(), _bouncePending = new Set();
   app.post("/esim/api/pay/bounce", async (req, res) => {
     const b = req.body || {};
     const id = String(b.o || "").slice(0, 40);
@@ -2657,18 +2657,29 @@ function mount(app, opts) {
     const o = f.order;
     res.json({ success: true });
     if (o.status !== "pending") return;
+    const key = o.parentOrderId || o.custKey || id;
+    if (_bouncePending.has(id)) return;
+    // 09.12.2026: письмо не сразу, а через 10 минут и только если оплаты так и нет. 08.12 s.tutakov ушёл со
+    // страницы за кодом 3-D Secure (банк: 3DS_CHECKING), сигнал «вернулся без оплаты» ушёл Кате, а он через
+    // минуту оплатил. Повторная проверка смотрит и наш заказ, и статус в банке.
+    _bouncePending.add(id);
+    await new Promise((r) => setTimeout(r, 10 * 60e3));
+    _bouncePending.delete(id);
+    const f2 = findLocal(id);
+    if (!f2 || f2.order.status !== "pending") return;
     let st = null; try { st = o.paymentId ? await tbank.getState(o.paymentId, o.terminal) : null; } catch (_) {}
     const bank = (st && st.Status) || "?";
-    if (tbank.isPaid(bank)) return;
-    const key = o.parentOrderId || o.custKey || id;
-    logPayFail("bounce", o, "форма банка закрылась сама (банк: " + bank + "), человек вернулся на страницу eSIM; " + String(b.how || "").slice(0, 60));
+    if (tbank.isPaid(bank) || /3DS|AUTHORIZ|CONFIRMING/i.test(bank)) return;
+    // оплатил продление этой же eSIM другим заказом — тоже не тревожим
+    if (o.parentOrderId && readJson(ORDERS_FILE, []).some((x) => x.parentOrderId === o.parentOrderId && x.status === "done" && x.ts > o.ts - 60e3)) return;
+    logPayFail("bounce", o, "форма банка закрылась сама (банк: " + bank + "), человек вернулся на страницу eSIM и 10 мин не оплатил; " + String(b.how || "").slice(0, 60));
     if (Date.now() - (_bounceMailed.get(key) || 0) < 2 * 3600e3 || !(opts && opts.sendMail)) return;
     _bounceMailed.set(key, Date.now());
     const kate = support.kateMode();
     const subject = "VOYO eSIM: клиент вернулся со страницы оплаты без оплаты";
     const text = "Клиент: " + (o.email || o.phone || "—") + "\nПокупка: " + (o.label || "") + (o.parentOrderId ? " (продление)" : "") + ", " + o.priceRub + " ₽\n" +
       "Статус у банка: " + bank + ". Способ открытия: " + (String(b.how || "") || "обычный") + ".\n\n" +
-      "Странице уже показана кнопка «Открыть оплату в Safari» и ссылка на оплату. Если не оплатит за полчаса — напишите ему." +
+      "Странице уже показана кнопка «Открыть оплату в Safari» и ссылка на оплату. Прошло 10 минут, оплаты нет. Напишите ему, если не оплатит в ближайшие полчаса." +
       (o.parentOrderId ? "\nСтраница eSIM: " + (o.base || BASE_URL) + "/esim/my?o=" + encodeURIComponent(o.parentOrderId) + "&t=" + signOrder(o.parentOrderId) : "");
     opts.sendMail({ to: kate ? support.supportTo() : "director@visa-sc.ru", subject, text })
       .then((r) => { if (kate && r && r.ok !== false) support.tellKate({ subject, text }); })
@@ -3558,7 +3569,16 @@ function mount(app, opts) {
         planMail("VOYO eSIM: поставщик вернул деньги за пакет на баланс",
           "eSIM Access вернул $" + cost.toFixed(2) + " за пакет " + o.mmOrderId + " (" + (o.label || "") + ") на наш баланс.\n" +
           "Клиент: " + (o.phone || o.email || (o.tgChatId ? "телеграм " + o.tgChatId : "—")) + ". eSIM аннулирована" +
-          (r.annulledAt ? "" : " (отзыв отправлен)") + ".\nБаланс eSIM Access сейчас: $" + cur.toFixed(2) + ".");
+          (r.annulledAt ? "" : " (отзыв отправлен)") + ".\nБаланс eSIM Access сейчас: $" + cur.toFixed(2) + "." +
+          (o.clientAsked ? "\n\nКлиент просил вернуть деньги (" + o.clientAsked + "): возврат от поставщика пришёл, можно возвращать клиенту " +
+            (o.payTotalRub || o.priceRub) + " ₽ (платёж Т-Банка " + (o.paymentId || "—") + ")." : ""));
+        // 09.12.2026: возврат по просьбе клиента — Кате всегда, и после 10.12, когда письма поддержки снова идут Андрею
+        if (o.clientAsked && !support.kateMode() && opts && opts.sendMail) {
+          const t = "Катя, от Андрея.\n\neSIM Access вернул деньги за " + o.mmOrderId + " (" + (o.label || "") + "), клиент " + (o.email || o.phone || "—") +
+            ".\nМожно возвращать клиенту " + (o.payTotalRub || o.priceRub) + " ₽ (платёж Т-Банка " + (o.paymentId || "—") + ").";
+          opts.sendMail({ to: "ekaterina.z@visa-sc.ru", subject: "VOYO eSIM: возврат от поставщика пришёл, можно возвращать клиенту", text: t }).catch(() => {});
+          try { support.tellKate({ subject: "VOYO eSIM: возврат от поставщика пришёл", text: t }); } catch (_) {}
+        }
         console.log("esim: eSIM Access вернул $" + cost + " за " + o.mmOrderId);
       } else if (diff > cost * 1.5 + 0.5) {
         r.eaBal = cur; r.eaBalTs = Date.now(); changed = true;   // похоже на пополнение счёта
@@ -4141,7 +4161,7 @@ function mount(app, opts) {
     const to = SUPPLIER_SUPPORT[String(src || "")];
     if (to) {
       const text = "Dear eSIM Access team,\n\n" +
-        "We revoked one of our orders because the customer could not use the profile and we issued a replacement.\n\n" +
+        "We revoked one of our orders because the customer could not use the profile" + (/replacement/i.test(String(reason || "")) ? " and we issued a replacement" : "") + ".\n\n" +
         "Order: " + providerOrderId + "\n" +
         (iccid ? "ICCID: " + iccid + "\n" : "") +
         "Package: " + (label || "-") + "\n" +
@@ -6291,7 +6311,7 @@ function mount(app, opts) {
         "GET /esim/api/sup/kb": "Справочник поддержки: частые проблемы и как их решать (по нему отвечает робот первой линии).",
         "GET /esim/api/sup/replace-options?order=&country=FR": "Подбор замены eSIM: исходный пакет (сколько дней и ГБ осталось, входит ли нужная страна) и подходящие пакеты eSIM Access по себестоимости.",
         "POST /esim/api/sup/replace {order, productId, chat?, reason}": "Выдать замену за наш счёт — на ваше усмотрение. QR уходит клиенту на почту покупки и в чат (если чат его). Андрею и вам приходит письмо с себестоимостью.",
-        "POST /esim/api/sup/annul {order, reason}": "Аннулировать eSIM: старую после замены (обязательно после каждой replace), ту, по которой клиент попросил возврат, или ту, за которую клиенту вернули деньги. Правило Андрея 01.12.2026: при возврате СНАЧАЛА annul и возврат от поставщика (supplierRefund.state = Refunded), потом деньги клиенту в Т-Банке. Нетронутую поставщик возвращает на баланс (нескачанную сразу, скачанную — по письму, которое сервер отправит сам); использованную — только отключение. Итог — в find/chat: supplierRefund.state (Asked → Refunded). Список несделанных замен — inbox.annul.",
+        "POST /esim/api/sup/annul {order, reason, clientAsked}": "clientAsked (только ключ Кати, с 09.12.2026): где клиент попросил вернуть деньги, например «чат cf2d09ca» или «письмо 09.12» — тогда можно аннулировать и без замены и без кнопки в обращении; пакет, которым пользовались (от 10 МБ), так не отключается. Аннулировать eSIM: старую после замены (обязательно после каждой replace), ту, по которой клиент попросил возврат, или ту, за которую клиенту вернули деньги. Правило Андрея 01.12.2026: при возврате СНАЧАЛА annul и возврат от поставщика (supplierRefund.state = Refunded), потом деньги клиенту в Т-Банке. Нетронутую поставщик возвращает на баланс (нескачанную сразу, скачанную — по письму, которое сервер отправит сам); использованную — только отключение. Итог — в find/chat: supplierRefund.state (Asked → Refunded). Список несделанных замен — inbox.annul.",
         "POST /esim/api/sup/supplier-mailed {order}": "Отметить, что поставщику (MobiMatter, TSim) написали о возврате вручную — видно в supplierRefund.mailedAt, чтобы не писать дважды.",
         "POST /esim/api/sup/cancel {order, reason}": "Отменить замену, которую клиент ещё не скачал: деньги возвращаются на баланс поставщика сразу. Покупку клиента так не отменить — это возврат, его решает Андрей Комисаренко.",
       },
@@ -6537,7 +6557,17 @@ function mount(app, opts) {
       // 01.12.2026, Андрей: «клиенту возвращаем только после возврата от поставщика» — значит, аннулировать можно и до
       // возврата клиенту, если клиент сам попросил возврат (кнопка на странице обращения, help.json refundOrder)
       const asked = readJson(HELP_FILE, []).some((h) => h && h.refundOrder === o.id);
-      if (!gift && !refunded && !asked) return res.json({ success: false, message: "к этому заказу не выдавалась замена и клиенту не возвращали деньги — аннулировать нельзя (это отключение оплаченной услуги, решает Андрей Комисаренко)" });
+      // 09.12.2026, Андрей: Кате те же права, что у него, — аннулировать и запросить возврат у поставщика, когда клиент
+      // просил вернуть деньги в чате, письмом или по телефону (не только кнопкой в обращении). Обязательно указать
+      // clientAsked — где и как просил (чат cf2d09ca, письмо от …). Пакет, которым пользовались, так не отключаем:
+      // поставщик за него не вернёт, а клиент останется без интернета — это решает Андрей.
+      const askedHere = !!(b.clientAsked && String(b.clientAsked).trim().length >= 3 && (who === "kate" || who === "admin"));
+      if (askedHere && !gift && !refunded && !asked) {
+        const u = await providerFor(o.mmOrderId).getUsage(o.mmOrderId).catch(() => null);
+        const usedMb = ((u && u.packages) || []).reduce((a, x) => a + (x.usedMb || 0), 0);
+        if (usedMb >= 10) return res.json({ success: false, message: "пакетом пользовались (" + Math.round(usedMb) + " МБ): поставщик деньги не вернёт, отключать не будем — решает Андрей Комисаренко" });
+      }
+      if (!gift && !refunded && !asked && !askedHere) return res.json({ success: false, message: "к этому заказу не выдавалась замена и клиенту не возвращали деньги — аннулировать нельзя (это отключение оплаченной услуги, решает Андрей Комисаренко)" });
       if (o.annulledAt) return res.json({ success: true, already: true, result: o.annulResult });
       const reason = String(b.reason || (gift ? "выдана замена " + gift.mmOrderId : "клиенту вернули деньги, eSIM не нужна")).slice(0, 200);
       let result = await refundFromSupplier(o, reason);
@@ -6547,7 +6577,11 @@ function mount(app, opts) {
         result = "eSIM Access: отозван (пакетом пользовались — деньги поставщик не вернёт)";
       }
       const fresh = readJson(ORDERS_FILE, []), rec = fresh.find((x) => x.id === o.id);
-      if (rec) { rec.annulledAt = Date.now(); rec.annulledBy = by; rec.annulResult = result; writeJson(ORDERS_FILE, fresh); }
+      if (rec) {
+        rec.annulledAt = Date.now(); rec.annulledBy = by; rec.annulResult = result;
+        if (askedHere) { rec.clientAsked = String(b.clientAsked).slice(0, 200); if (rec.supplierRefund) rec.supplierRefund.forClient = by; }
+        writeJson(ORDERS_FILE, fresh);
+      }
       console.log("esim sup: " + by + " аннулировал", o.mmOrderId, "—", result);
       res.json({ success: true, annulled: o.mmOrderId, result });
     } catch (e) { console.error("esim sup annul:", e.message); res.json({ success: false, message: e.message }); }
