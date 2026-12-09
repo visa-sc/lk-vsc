@@ -206,10 +206,14 @@
   .qrbox img{width:200px;height:200px;border:1px solid var(--line);border-radius:16px;padding:8px;background:#fff;}
   .lparow{display:flex;gap:8px;margin-top:12px;}
   /* 09.12.2026: ручной ввод на iPhone — два поля (адрес SM-DP+ и код активации), как просит iOS */
-  #manIos{margin-top:14px;text-align:left;}
-  #manIos .manlb{font-size:12px;font-weight:700;color:var(--mut);margin-bottom:-4px;}
-  #manIos .lparow{margin-top:8px;align-items:center;}
-  #manIos .mank{flex:none;width:58px;font-size:12px;font-weight:700;color:var(--accent-d);}
+  #manIos{margin:2px 0 10px 32px;text-align:left;}
+  #manIos .lparow{margin-top:6px;align-items:center;}
+  #manIos .lparow input{background:#fff;}
+  #manIos .mank{flex:none;width:52px;font-size:12px;font-weight:700;color:var(--accent-d);}
+  /* узкий экран и крупный шрифт: подпись над полем, поле и кнопка в строку на всю ширину */
+  @media(max-width:380px){ #manIos{margin-left:0;} #manIos .lparow{flex-wrap:wrap;row-gap:6px;}
+    #manIos .mank{flex:1;width:auto;order:0;} #manIos .lparow button{order:1;padding:7px 12px;font-size:12.5px;}
+    #manIos .lparow input{order:2;flex:1 1 100%;min-width:0;} }
   .lparow input{flex:1;border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:11.5px;color:var(--mut);background:#f8fafc;min-width:0;}
   .lparow button{font:inherit;font-size:13px;font-weight:600;border:0;background:#eef4f9;color:var(--accent-d);
     border-radius:12px;padding:10px 14px;cursor:pointer;white-space:nowrap;}
@@ -509,17 +513,17 @@
           <img id="qrImg" alt="QR-код eSIM"/>
           <a class="instbtn" id="instIos" hidden>Установить eSIM на этот iPhone</a>
           <div class="lparow"><input id="lpaInp" readonly/><button id="lpaCopy" type="button">Скопировать</button></div>
-          <div id="manIos" hidden>
-            <div class="manlb">Для ручного ввода на iPhone</div>
-            <div class="lparow"><span class="mank">SM-DP+</span><input id="manSmdp" readonly/><button type="button" class="mancp" data-for="manSmdp">Скопировать</button></div>
-            <div class="lparow"><span class="mank">Код</span><input id="manCode" readonly/><button type="button" class="mancp" data-for="manCode">Скопировать</button></div>
-          </div>
         </div>
         <div class="qrnote" id="qrNote"><ul><li id="instNote" hidden>Для установки по кнопке нужны iOS 17.4+ и интернет.</li><li id="instNote2" hidden>Если пишет «Не удаётся найти сервер», откройте страницу в Safari.</li><li><b>QR срабатывает один раз:</b> ставьте eSIM сразу на телефон, с которым поедете, перенести её потом нельзя.</li></ul></div>
         <div class="steps">
           <div class="sth" id="stH">Как установить</div>
           <div class="st2"><div class="n">1</div><div id="st1">iPhone: Настройки → Сотовая связь → Добавить eSIM. Android: Настройки → Подключения → Диспетчер SIM-карт → Добавить eSIM.</div></div>
           <div class="st2"><div class="n">2</div><div id="st2">Отсканируйте этот QR камерой телефона.</div></div>
+          <!-- 09.12.2026: поля для ручного ввода на iPhone — внутри блока «Установите вручную», к шагу 2 -->
+          <div id="manIos" hidden>
+            <div class="lparow"><span class="mank">SM-DP+</span><input id="manSmdp" readonly/><button type="button" class="mancp" data-for="manSmdp">Скопировать</button></div>
+            <div class="lparow"><span class="mank">Код</span><input id="manCode" readonly/><button type="button" class="mancp" data-for="manCode">Скопировать</button></div>
+          </div>
           <div class="st2"><div class="n">3</div><div>Устанавливайте дома по Wi-Fi, до поездки.</div></div>
           <div class="st2"><div class="n">4</div><div>В поездке включите «Роуминг данных» для линии eSIM, интернет заработает сам.</div></div>
         </div>
@@ -745,7 +749,7 @@
       if (noLpa) el("st2").textContent = "Отсканируйте этот QR камерой другого телефона или с другого экрана.";
       // 09.12.2026: на iOS 26 после «Добавить eSIM» нет пункта «вручную»: он внутри «Использовать QR-код», внизу экрана
       // камеры. И iOS просит два поля, а не одну строку LPA (Андрей, iPhone 17 Pro Max)
-      else if (isIOS && o.smdp && o.activationCode) el("st2").textContent = "Нет второго экрана для QR? Внизу экрана камеры нажмите «Ввести данные вручную» и вставьте адрес SM-DP+ и код из полей выше.";
+      else if (isIOS && o.smdp && o.activationCode) el("st2").textContent = "Нет второго экрана для QR? Внизу экрана камеры нажмите «Ввести данные вручную» и вставьте адрес SM-DP+ и код из полей ниже.";
       else if (isIOS) el("st2").textContent = "Нет второго экрана для QR? Внизу экрана камеры нажмите «Ввести данные вручную» и вставьте строку из поля под QR-кодом.";
       else if (/Android/i.test(navigator.userAgent)) el("st2").textContent = "Выберите ввод вручную и вставьте строку из поля под QR-кодом (кнопка «Скопировать») или отсканируйте QR с другого экрана.";
       if (isIOS && !noLpa && o.smdp && o.activationCode) {
