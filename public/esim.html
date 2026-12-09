@@ -439,6 +439,11 @@
   .phonewrap label{font-size:12.5px;color:var(--mut);display:block;margin-bottom:7px;}
   .phonewrap input{width:100%;border:1px solid var(--line);border-radius:14px;padding:14px 15px;font:inherit;font-size:15.5px;}
   .phonewrap input:focus{outline:none;border-color:#9fcbe6;box-shadow:0 0 0 4px rgba(53,137,189,.12);}
+  /* 09.12.2026: вошёл в кабинет — почту не спрашиваем, одна строка (решение Андрея вместо всплывашки) */
+  .mailline{font-size:13.5px;line-height:1.45;color:var(--mut);overflow-wrap:anywhere;}
+  .mailline b{color:var(--ink,#16202e);font-weight:600;}
+  .mailline a{color:var(--accent,#3589bd);font-weight:600;text-decoration:none;margin-left:4px;white-space:nowrap;}
+  .phonewrap.known label,.phonewrap.known input{display:none;}
   /* ── промокод и итог со скидкой ── */
   .promo{margin-bottom:12px;}
   .promo .toggle{font-size:13px;font-weight:600;color:var(--accent);cursor:pointer;display:inline-block;}
@@ -657,6 +662,7 @@
     <div class="phonewrap" id="mPhoneWrap">
       <label id="mPhoneLb">Email — пришлём чек и доступ к вашей eSIM</label>
       <input id="mPhone" class="ym-disable-keys ym-hide-content" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" />
+      <div class="mailline ym-hide-content" id="mMailLine" hidden>Чек и QR придут на <b id="mMailVal"></b> <a href="#" id="mMailEdit">изменить</a></div>
     </div>
     <div class="qtybox" id="mQtyWrap">
       <div class="qt"><b>Путешествуете не одни?</b><span id="mQtyNote">Каждая следующая eSIM — со скидкой 10%</span></div>
@@ -1427,6 +1433,8 @@
     document.getElementById("mOk").classList.remove("on");
     document.getElementById("mErr").classList.remove("on");
     document.getElementById("mPhoneWrap").classList.remove("on");
+    document.getElementById("mPhoneWrap").classList.remove("known");
+    document.getElementById("mMailLine").hidden = true;
     mBuy.disabled=false;
     mBuy.textContent = "Купить — "+RU(p.priceRub)+" ₽";
     mBuy.dataset.step="1";
@@ -1629,12 +1637,27 @@
   document.getElementById("mClose").addEventListener("click",closeModal);
   ovl.addEventListener("click",function(e){ if(e.target===ovl) closeModal(); });
 
+  // 09.12.2026: кто вошёл в кабинет — тому почту не вводить заново
+  var SES_EMAIL = "", MAIL_EDIT = false;
+  try{ fetch("/esim/api/session", { credentials: "same-origin" }).then(function(r){ return r.json(); })
+    .then(function(j){ if(j && j.email && /^[^@\s]+@[^@\s.]+\.[^@\s]{2,}$/.test(j.email)) SES_EMAIL = j.email; }).catch(function(){}); }catch(e){}
+  document.getElementById("mMailEdit").addEventListener("click", function(e){
+    e.preventDefault(); MAIL_EDIT = true;
+    document.getElementById("mMailLine").hidden = true;
+    document.getElementById("mPhoneWrap").classList.remove("known");
+    var i = document.getElementById("mPhone"); i.value = ""; i.focus();
+  });
   mBuy.addEventListener("click", async function(){
     var err=document.getElementById("mErr");
     err.classList.remove("on");
     if(mBuy.dataset.step==="1"){
       document.getElementById("mPhoneWrap").classList.add("on");
-      document.getElementById("mPhone").focus();
+      if(PAY && SES_EMAIL && !MAIL_EDIT){
+        document.getElementById("mPhone").value = SES_EMAIL;
+        document.getElementById("mMailVal").textContent = SES_EMAIL;
+        document.getElementById("mMailLine").hidden = false;
+        document.getElementById("mPhoneWrap").classList.add("known");
+      } else document.getElementById("mPhone").focus();
       mBuy.textContent = PAY ? ("Оплатить "+RU(mP.priceRub)+" ₽") : "Оставить заявку";
       mBuy.dataset.step="2";
       track("buy");                       // воронка: нажал «Купить», дальше ввод почты
@@ -1650,11 +1673,16 @@
     goal(PAY ? "esim_pay_click" : "esim_lead",
       {country: current || (mP.countries[0]||""), value: mP.priceRub, currency: "RUB", items: [{item_id: mP.id}]});
     if(PAY){
+      // 09.12.2026: в роуминге «Открываем оплату…» висело долго. Через 8 с — подсказка, через 25 с — честная ошибка
+      var slowT = setTimeout(function(){ mBuy.textContent = "Связь медленная, ещё секунду…"; }, 8000);
+      var ac = window.AbortController ? new AbortController() : null;
+      var killT = setTimeout(function(){ try{ ac && ac.abort(); }catch(e){} }, 25000);
       try{
-        var pr = await fetch("/esim/api/pay/start",{method:"POST",headers:{"Content-Type":"application/json"},
+        var pr = await fetch("/esim/api/pay/start",{method:"POST",headers:{"Content-Type":"application/json"}, signal: ac ? ac.signal : undefined,
           body:JSON.stringify({productId:mP.id, email:phone, promo:PROMO, ref:REF, adm:ADM, ads:ADS, vid:VID, embed:EMBED, qty:QTY, tier:TIER, brand:window.VOYO_BRAND||"", lang:(navigator.languages&&navigator.languages[0])||navigator.language||"",
             useBalance:document.getElementById("mBonus").checked})});
         var pj = await pr.json();
+        clearTimeout(slowT); clearTimeout(killT);
         if(pj && pj.success && pj.url){
           try{ if(window.voyoCart) voyoCart.paying(mP.id); }catch(e){}
           if(EMBED){ try{ window.top.location.href = pj.url; }catch(e){ location.href = pj.url; } }
@@ -1663,7 +1691,9 @@
         }
         throw new Error((pj&&pj.message)||"Ошибка");
       }catch(e){
-        err.textContent="Не удалось открыть оплату — попробуйте ещё раз."; err.classList.add("on");
+        clearTimeout(slowT); clearTimeout(killT);
+        err.textContent = (e && e.name === "AbortError") ? "Связь слишком медленная, оплата не открылась. Проверьте интернет и нажмите ещё раз."
+                                                        : "Не удалось открыть оплату. Попробуйте ещё раз."; err.classList.add("on");
         mBuy.disabled=false; mBuy.textContent="Оплатить "+RU(mP.priceRub)+" ₽";
         return;
       }
