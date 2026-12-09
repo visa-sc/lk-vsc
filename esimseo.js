@@ -81,6 +81,10 @@ const STYLE = `<style>
   td{padding:12px 10px 12px 0;border-bottom:1px solid #f0f3f8;white-space:nowrap;}
   tr:last-child td{border-bottom:0;}
   td.p,th.p{text-align:right;padding-right:0;font-weight:700;}
+  /* 09.12.2026 (аудит): на iPhone SE таблица цен уезжала вбок и прятала цену, шапка вылезала на 28 px */
+  @media (max-width:400px){ .price{padding:6px 14px 4px;} table{font-size:13.5px;} th{font-size:10px;padding:12px 6px 7px 0;}
+    td{padding:10px 6px 10px 0;} td:nth-child(3){white-space:normal;line-height:1.3;} }
+  @media (max-width:360px){ .hbtns .tgl-s{display:none;} .mine.tgb{padding:7px 8px;} }
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:16px 0 6px;}
   .c{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 18px;box-shadow:var(--sh);}
   .c b{display:block;margin-bottom:5px;font-size:15.5px;}
