@@ -74,10 +74,14 @@
     "box-shadow:0 10px 26px -10px rgba(16,24,40,.45);opacity:0;transform:translateX(6px);transition:opacity .25s,transform .25s;pointer-events:none}" +
     ".vc-tip.on{opacity:1;transform:none}" +
     ".vc-ovl{position:fixed;inset:0;z-index:110;background:rgba(18,28,42,.5);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);" +
-    "display:none;align-items:flex-end;justify-content:center}.vc-ovl.on{display:flex}" +
-    ".vc-box{background:#fff;width:100%;max-width:480px;border-radius:22px 22px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom,0px));" +
-    "max-height:82vh;overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#16202e;box-shadow:0 30px 70px -28px rgba(16,32,64,.4)}" +
-    "@media(min-width:640px){.vc-ovl{align-items:center;padding:24px}.vc-box{border-radius:22px;padding:22px}}" +
+    // 09.12.2026, Андрей: окно корзины по центру экрана (было снизу на телефоне); закрыть — крестик, тап мимо окна, Esc
+    "display:none;align-items:center;justify-content:center;padding:20px 16px}.vc-ovl.on{display:flex}" +
+    ".vc-box{background:#fff;width:100%;max-width:440px;border-radius:24px;padding:20px 18px 18px;" +
+    "max-height:min(78vh,620px);overflow-y:auto;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#16202e;" +
+    "box-shadow:0 2px 6px rgba(16,24,40,.06),0 34px 80px -28px rgba(16,32,64,.5);animation:vcIn .26s cubic-bezier(.2,.9,.3,1)}" +
+    "@keyframes vcIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:none}}" +
+    "@media(prefers-reduced-motion:reduce){.vc-box{animation:none}}" +
+    "@media(min-width:640px){.vc-box{padding:22px}}" +
     ".vc-h{display:flex;align-items:center;justify-content:space-between;margin:0 0 4px}.vc-h b{font-size:19px;letter-spacing:-.02em}" +
     ".vc-x{border:0;background:#f2f4f8;width:32px;height:32px;border-radius:50%;font-size:18px;line-height:32px;color:#5b6475;cursor:pointer}" +
     ".vc-s{color:#8b93a5;font-size:13.5px;margin:0 0 12px}" +
@@ -88,7 +92,8 @@
     ".vc-r{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}.vc-p{font-weight:700;font-size:15px}" +
     ".vc-go{border:0;cursor:pointer;background:linear-gradient(135deg,#2c6f96 0%,#3d95c7 55%,#5ac8fa 120%);color:#fff;font-weight:600;font-size:13.5px;" +
     "padding:8px 14px;border-radius:10px}.vc-rm{border:0;background:none;color:#a3aab8;font-size:12.5px;cursor:pointer;padding:0}" +
-    ".vc-ft{color:#8b93a5;font-size:12.5px;margin:10px 0 0;line-height:1.5}";
+    ".vc-ft{color:#8b93a5;font-size:12.5px;margin:10px 0 0;line-height:1.5}" +
+    ".vc-t .vc-note{color:#b0263a;white-space:normal}";
   document.head.appendChild(css);
 
   var CART_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -116,7 +121,7 @@
     var buying = document.querySelector(".ovl.on");
     fab.style.display = buying ? "none" : "flex";
     fab.querySelector(".vc-n").textContent = a.length;
-    if (ovl.classList.contains("on")) fillList();
+    if (ovl.classList.contains("on") && fresh(rd()).length !== ovl.querySelectorAll(".vc-it").length) fillList();
   }
   function priceOf(x) {
     try { var p = window.voyoPackById && window.voyoPackById(x.id); if (p && p.priceRub) return p.priceRub; } catch (e) {}
@@ -139,13 +144,23 @@
     Array.prototype.forEach.call(ovl.querySelectorAll(".vc-it"), function (row) {
       var id = row.getAttribute("data-id");
       row.querySelector(".vc-go").addEventListener("click", function () {
-        var ok = false;
-        try { ok = window.voyoOpenPack && window.voyoOpenPack(id); } catch (e) {}
-        if (ok) { closeList(); return; }
-        // пакета больше нет в каталоге (снят у поставщика) — убираем и говорим об этом
-        wr(rd().filter(function (x) { return x.id !== id; }));
-        row.querySelector(".vc-r").innerHTML = '<span style="color:#b0263a;font-size:12.5px">Пакет больше не продаётся</span>';
-        setTimeout(function () { fillList(); render(); }, 1600);
+        var btn = this;
+        if (btn.disabled) return;
+        // 09.12.2026: в роуминге каталог витрины грузится долго, и пакет «не находился» — корзина писала
+        // «больше не продаётся» и удаляла его (у Андрея во Вьетнаме «зависла»). Теперь ждём каталог до 25 с,
+        // а пакет без ответа не трогаем: убрать его можно только кнопкой «Убрать».
+        var t0 = Date.now(), label = btn.textContent;
+        btn.disabled = true; btn.textContent = "Загружаем…"; btn.style.opacity = ".7";
+        (function tryOpen() {
+          var ok = false;
+          try { ok = window.voyoOpenPack && window.voyoOpenPack(id); } catch (e) {}
+          if (ok) { btn.disabled = false; btn.textContent = label; btn.style.opacity = ""; closeList(); return; }
+          if (Date.now() - t0 < 25000) return void setTimeout(tryOpen, 500);
+          btn.disabled = false; btn.textContent = "Ещё раз"; btn.style.opacity = "";
+          var note = row.querySelector(".vc-note");
+          if (!note) { note = document.createElement("span"); note.className = "vc-note"; row.querySelector(".vc-t").appendChild(note); }
+          note.textContent = "Не загрузилось. Проверьте интернет и нажмите ещё раз";
+        })();
       });
       row.querySelector(".vc-rm").addEventListener("click", function () {
         wr(rd().filter(function (x) { return x.id !== id; }));

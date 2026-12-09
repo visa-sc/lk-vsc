@@ -1641,7 +1641,7 @@ function catalogNow() {   // сохранённые каталоги всех п
 }
 function enrichList(list, cat) {
   const orders = readJson(ORDERS_FILE, []), exp = readJson(EXPIRY_FILE, {});
-  return list.map((it) => {
+  const list2 = list.map((it) => {
     const id = decodeURIComponent(((String(it.url || "").match(/[?&]o=([^&]+)/) || [])[1]) || "");
     const o = orders.find((x) => x.mmOrderId === id && !x.parentOrderId) || {};
     const r = planRu(((cat && cat.products) || []).find((x) => x.id === o.productId), o.label || it.label);
@@ -1650,6 +1650,19 @@ function enrichList(list, cat) {
     return Object.assign({}, it, { plan: r.text, cc: r.cc, expired: cancelled || expiredOf(id, exp), cancelled,
       usedUp: !cancelled && !!(exp[id] && exp[id].usedUp), oid: id });
   });
+  // 09.12.2026: одна eSIM — одна карточка. Продления раньше шли отдельными карточками с тем же названием
+  // (у s.tutakov три «Китая» и два «Казахстана»): теперь они сворачиваются в карточку самой eSIM,
+  // а в ней счётчик «продлевали N раз». Место в списке — по последнему действию (покупке или продлению).
+  const out = [], byOid = {};
+  for (const it of list2) {
+    const k = it.oid || it.url;
+    const c = k && byOid[k];
+    if (!c) { const n = Object.assign({}, it, { topups: it.topup ? 1 : 0 }); if (k) byOid[k] = n; out.push(n); continue; }
+    if (it.topup) c.topups++;
+    if (!it.topup && c.topup) Object.assign(c, { plan: it.plan, cc: it.cc, label: it.label, topup: false });
+    c.ts = Math.max(Number(c.ts) || 0, Number(it.ts) || 0) || c.ts;
+  }
+  return out;
 }
 // Продления eSIM Access: список запоминаем на 10 минут, при сбое поставщика берём последний удачный (до суток).
 // Страница, расчёт цены и оплата видят один и тот же список: 05.12.2026 первый запрос цены после

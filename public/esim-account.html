@@ -385,7 +385,7 @@
         a.className="card esim" + (s.expired || s.cancelled || s.usedUp ? " exp" : ""); a.href=keepEmbed(s.url);
         a.style.animationDelay = Math.min(i, 6) * 0.05 + "s";
         var f = flagOf(s.cc);
-        a.innerHTML = '<div class="t">'+(f ? '<span class="fl">'+f+'</span>' : '')+esc(s.plan||s.label||"eSIM")+(s.topup?'<span class="tag">продление</span>':'')+'</div>'+
+        a.innerHTML = '<div class="t">'+(f ? '<span class="fl">'+f+'</span>' : '')+esc(s.plan||s.label||"eSIM")+(s.topups>0?'<span class="tag">продлевали '+s.topups+' '+(s.topups%10>=2&&s.topups%10<=4&&(s.topups%100<12||s.topups%100>14)?'раза':'раз')+'</span>':'')+'</div>'+
           '<div class="row">'+(s.cancelled ? '<span class="expl">Аннулирована</span>' : s.expired ? '<span class="expl">Срок истёк</span>' : s.usedUp ? '<span class="expl">Трафик закончился</span>' : '<span class="go2">Открыть QR и остаток</span>')+
           '<span class="dt">'+fmt(s.ts)+'</span></div>';
         host.appendChild(a);
