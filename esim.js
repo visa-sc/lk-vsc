@@ -2856,8 +2856,8 @@ function mount(app, opts) {
       ["Письмо с QR, одна eSIM", readyLetter(order, [{ myUrl: url }], c.refCode)],
       ["Письмо с QR, три eSIM (Android)", readyLetter(Object.assign({}, order, { os: "android" }), [url, url, url].map((u) => ({ myUrl: u })), c.refCode)],
       ["eSIM в сети, а интернета нет", noNetLetter(item, item.label)],
-      ["Интернет почти закончился (можно докупить)", notifyLetter({ kind: "lowData", item, left: "0,3 ГБ", total: "3 ГБ", canTopup: true })],
-      ["Интернет почти закончился (без продления)", notifyLetter({ kind: "lowData", item, left: "0,3 ГБ", total: "3 ГБ", canTopup: false })],
+      ["Интернет почти закончился (можно докупить)", notifyLetter({ kind: "lowData", item, left: "300 МБ", total: "3 ГБ", canTopup: true })],
+      ["Интернет почти закончился (без продления)", notifyLetter({ kind: "lowData", item, left: "300 МБ", total: "3 ГБ", canTopup: false })],
       ["Пакет заканчивается через 2 дня", notifyLetter({ kind: "expiry", item, days: 2, canTopup: true })],
       ["Пакет заканчивается сегодня (без продления)", notifyLetter({ kind: "expiry", item, days: 0, canTopup: false })],
       ["Брошенная оплата", abandonLetter(order, "abandoned")],
@@ -4755,25 +4755,27 @@ function mount(app, opts) {
     const title = isData
       ? "Интернет почти закончился"
       : (days <= 0 ? "Пакет заканчивается сегодня" : "Пакет заканчивается через " + days + " " + (days === 1 ? "день" : "дня"));
+    // 09.12.2026, Андрей: короче и без «при активном интернете это меньше дня»; без длинных тире; название пакета по-русски
     const body = isData
-      ? ("Осталось " + left + " из " + total + " — при активном интернете это меньше дня. " +
-         (canTopup ? "Гигабайты добавятся на эту же eSIM, переустанавливать ничего не нужно. " +
-                     "Если интернет не появится через пару минут, выключите и включите режим полёта: телефон заново зарегистрируется в сети."
-                   : "На этом тарифе добавить трафик нельзя, но можно взять ещё один пакет."))
-      : ((days <= 0 ? "Сегодня последний день действия пакета. " : "Через " + days + " " + (days === 1 ? "день" : "дня") + " пакет перестанет работать. ") +
-         (canTopup ? "Продление продлит и срок, и трафик на этой же eSIM."
-                   : "На этом тарифе продление недоступно — если поездка продолжается, возьмите новый пакет."));
+      ? ("Осталось " + left + " из " + total + ". " +
+         (canTopup ? "Докупите гигабайты: они добавятся на эту же eSIM, переустанавливать ничего не нужно."
+                   : "На этом тарифе трафик не добавить, но можно взять ещё одну eSIM."))
+      : ((days <= 0 ? "Сегодня последний день пакета. " : "Через " + days + " " + (days === 1 ? "день" : "дня") + " пакет перестанет работать. ") +
+         (canTopup ? "Продлите его: добавятся и дни, и гигабайты на этой же eSIM."
+                   : "Продлить этот тариф нельзя. Если поездка продолжается, возьмите новый пакет."));
+    let ruLabel = item.label || "";
+    try { ruLabel = (planOfOrders([item])[0] || {}).text || ruLabel; } catch (_) {}
     return {
       subject: "VOYO mobile: " + (isData ? "интернет почти закончился" : title.toLowerCase()),
       html: '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:520px;margin:0 auto;color:#16202e">' +
         '<p style="font-size:19px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px">' + esc(title) + '</p>' +
-        '<p style="color:#8b93a5;font-size:14px;line-height:1.6;margin:0 0 6px">' + esc(item.label || "") + '</p>' +
+        '<p style="color:#8b93a5;font-size:14px;line-height:1.6;margin:0 0 6px">' + esc(ruLabel) + '</p>' +
         '<p style="font-size:14.5px;line-height:1.6;margin:0 0 18px">' + esc(body) + '</p>' +
         '<p style="margin:0 0 18px"><a href="' + link + '" style="display:inline-block;background:#3589bd;color:#fff;' +
         'text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:12px">' + cta + '</a></p>' +
         '<p style="font-size:12.5px;color:#8b93a5;margin:0">Остаток и QR всегда здесь: <a href="' + item.myUrl + '" style="color:#3589bd">моя eSIM</a></p>' +
         '<p style="font-size:12px;color:#a6adbd;margin:16px 0 0">VOYO mobile · интернет в поездке</p></div>',
-      text: title + "\n\n" + (item.label || "") + "\n" + body + "\n\n" + cta + ": " + link,
+      text: title + "\n\n" + ruLabel + "\n" + body + "\n\n" + cta + ": " + link,
     };
   }
 
@@ -5014,7 +5016,9 @@ function mount(app, opts) {
         let expiresAt = null;
         packs.forEach((x) => { if (x.expiresAt && (!expiresAt || new Date(x.expiresAt) > new Date(expiresAt))) expiresAt = x.expiresAt; });
         const daysLeft = expiresAt ? Math.ceil((new Date(expiresAt) - Date.now()) / 86400000) : null;
-        const gb = (mb) => (mb / 1024 >= 10 ? String(Math.round(mb / 1024)) : String(Math.round(mb / 102.4) / 10).replace(".", ",")) + " ГБ";
+        // 09.12.2026: меньше 1 ГБ — в мегабайтах («Осталось 100 МБ из 1 ГБ»), остаток не завышаем
+        const gb = (mb) => (mb < 1000 ? Math.round(Math.max(0, mb)) + " МБ"
+          : (mb / 1024 >= 10 ? String(Math.round(mb / 1024)) : String(Math.floor(mb / 102.4) / 10).replace(".", ",")) + " ГБ");
 
         // Трафик уже израсходован — про срок молчим: спасать нечего, а человек
         // (или тот, кому он отдал eSIM) и так знает, что интернет кончился.

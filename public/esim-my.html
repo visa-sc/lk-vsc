@@ -243,6 +243,19 @@
     transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease;}
   .tp:hover{border-color:#a9d3ec;box-shadow:0 12px 26px -14px rgba(53,137,189,.5);transform:translateY(-2px);}
   .tp:active{transform:translateY(0);}
+  /* 09.12.2026, Андрей: продления свёрнуты до трёх; край четвёртого виден под размытием — понятно, что есть ещё.
+     Кнопка «Ещё N вариантов» раскрывает все, «Скрыть варианты» сворачивает обратно. */
+  #tpList.folded .tp.x4{max-height:44px;overflow:hidden;margin-bottom:0;pointer-events:none;
+    filter:blur(1.6px);opacity:.75;-webkit-mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,0) 100%);mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,0) 100%);}
+  #tpList.folded .tp.xh{display:none;}
+  .tpmore{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin:6px 0 2px;padding:11px 14px;
+    font:inherit;font-size:14px;font-weight:700;color:#1d6f9e;background:#fff;border:1px solid #d9ebf7;border-radius:14px;cursor:pointer;
+    box-shadow:0 6px 18px -12px rgba(53,137,189,.55);transition:background .16s ease,transform .16s ease;-webkit-tap-highlight-color:transparent;}
+  .tpmore:hover{background:#f2f9fd;}
+  .tpmore:active{transform:scale(.98);}
+  .tpmore svg{transition:transform .25s ease;}
+  .tpmore.up svg{transform:rotate(180deg);}
+  #tpList.folded + .tpmore{margin-top:-8px;position:relative;}
   .tp .l{min-width:0;}
   .tp .l .g{font-size:18px;font-weight:800;letter-spacing:-.015em;}
   .tp .l .d{font-size:12.5px;color:var(--mut);margin-top:2px;}
@@ -606,6 +619,14 @@
   function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[c];}); }
   var RU = function(n){ return (Math.round(Number(n)||0)).toLocaleString("ru-RU"); };
   function gb(mb){ var g = mb/1024; return g >= 10 ? String(Math.round(g)) : String(Math.round(g*10)/10).replace(".", ","); }
+  // 09.12.2026: объём с единицей — меньше 1 ГБ в мегабайтах («940 МБ»), остаток округляем вниз, чтобы не завышать
+  // (было «1 ГБ · потрачено 0 ГБ», когда 30 МБ уже потрачено)
+  function vol(mb, down){ mb = Math.max(0, Number(mb) || 0);
+    if(mb < 1000) return { n: String(Math.round(mb)), u: "МБ" };   // 1000, а не 1024: у части поставщиков «1 ГБ» = 1000 МБ
+    var g = mb/1024; if(g >= 10) return { n: String(down ? Math.floor(g) : Math.round(g)), u: "ГБ" };
+    var t = down ? Math.floor(g*10)/10 : Math.round(g*10)/10;
+    return { n: String(t).replace(".", ","), u: "ГБ" }; }
+  function volS(mb, down){ var v = vol(mb, down); return v.n + " " + v.u; }
   function fmtD(iso){ try{ return new Date(iso).toLocaleDateString("ru-RU",{day:"numeric",month:"long"}); }catch(e){ return ""; } }
   function plural(n,a){ n=Math.abs(n)%100; var n1=n%10; if(n>10&&n<20)return a[2]; if(n1>1&&n1<5)return a[1]; if(n1===1)return a[0]; return a[2]; }
 
@@ -653,10 +674,11 @@
                                     : "eSIM остаётся в телефоне, нужен новый пакет";
       el("bar").style.width = "0%";
     } else if(total>0){
-      el("balV").innerHTML = esc(gb(rem))+'<small>ГБ</small>';
+      var rv = vol(rem, true);
+      el("balV").innerHTML = esc(rv.n)+'<small>'+rv.u+'</small>';
       el("balOf").textContent = u.daily
-        ? "на сегодня из "+gb(total)+" ГБ в день · потрачено "+gb(used)+" ГБ"
-        : "из "+gb(total)+" ГБ · потрачено "+gb(used)+" ГБ";
+        ? "на сегодня из "+volS(total)+" в день · потрачено "+volS(used)
+        : "из "+volS(total)+" · потрачено "+volS(used);
       el("bar").style.width = Math.max(3, Math.round(rem/total*100))+"%";
     } else {
       // остатка нет (поставщик не отдал) — название тарифа обычным заголовком, а не гигантской цифрой
@@ -733,9 +755,11 @@
       el("tpPanel").style.display="block";
       if(PAY) el("tpNote").textContent = "Оплата картой в рублях. Гигабайты добавятся сразу после оплаты. Если интернет не появится через пару минут, выключите и включите режим полёта.";
       var host = el("tpList"); host.innerHTML="";
-      j.topups.forEach(function(t){
+      var moreBtn = el("tpMore"); if(moreBtn) moreBtn.remove();
+      var FOLD = 3, many = j.topups.length > FOLD + 1;   // свёртываем, только если скрывается больше одного варианта
+      j.topups.forEach(function(t, ti){
         var g = t.unlimited ? "Безлимит" : (RU(t.dataGb)+" ГБ");
-        var row = document.createElement("div"); row.className="tp";
+        var row = document.createElement("div"); row.className="tp" + (many && ti === FOLD ? " x4" : many && ti > FOLD ? " xh" : "");
         row.innerHTML = '<div class="l"><div class="g">+ '+esc(g)+'</div><div class="d">'+(t.days?("на "+RU(t.days)+" "+plural(t.days,["день","дня","дней"])):"на текущий срок")+'</div></div>'+
           '<div class="r"><span class="p">'+RU(t.priceRub)+' ₽</span><span class="go">Продлить</span></div>';
         row.addEventListener("click",function(){
@@ -764,6 +788,25 @@
         });
         host.appendChild(row);
       });
+      if(many){
+        var hidden = j.topups.length - FOLD;
+        var lbl = "Ещё " + hidden + " " + plural(hidden, ["вариант","варианта","вариантов"]);
+        var arrow = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        var mb = document.createElement("button"); mb.type = "button"; mb.id = "tpMore"; mb.className = "tpmore";
+        var setFold = function(on){
+          host.classList.toggle("folded", on);
+          mb.classList.toggle("up", !on);
+          mb.innerHTML = '<span>' + (on ? lbl : "Скрыть варианты") + '</span>' + arrow;
+          mb.setAttribute("aria-expanded", on ? "false" : "true");
+        };
+        mb.addEventListener("click", function(){
+          var fold = !host.classList.contains("folded");
+          setFold(fold);
+          if(fold) el("tpPanel").scrollIntoView({behavior:"smooth", block:"start"});
+        });
+        host.parentNode.insertBefore(mb, host.nextSibling);
+        setFold(true);
+      }
     } else if(over){
       el("noTp").style.display="block";
       el("noTp").querySelector("h2").textContent = "Продление недоступно";

@@ -845,7 +845,9 @@ async function showMyOne(chatId, localId) {
   const packs = (j.usage && j.usage.packages) || [];
   const total = packs.reduce((a, x) => a + x.totalMb, 0);
   const left = packs.reduce((a, x) => a + x.remainingMb, 0);
-  const gb = (mb) => (mb / 1024 >= 10 ? String(Math.round(mb / 1024)) : String(Math.round(mb / 102.4) / 10).replace(".", ",")) + " ГБ";
+  // 09.12.2026: меньше 1 ГБ — в мегабайтах, дробные гигабайты вниз (остаток не завышаем) — как на странице eSIM
+  const gb = (mb, down = true) => (mb < 1000 ? Math.round(Math.max(0, mb)) + " МБ"
+    : (mb / 1024 >= 10 ? String((down ? Math.floor : Math.round)(mb / 1024)) : String((down ? Math.floor : Math.round)(mb / 102.4) / 10).replace(".", ",")) + " ГБ");
   let exp = null;
   packs.forEach((x) => { if (x.expiresAt && (!exp || new Date(x.expiresAt) > new Date(exp))) exp = x.expiresAt; });
   const day = (iso) => new Date(iso).toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
@@ -856,7 +858,7 @@ async function showMyOne(chatId, localId) {
   const body = over
     ? "Пакет закончился" + (exp ? " " + day(exp) : "") + ".\neSIM остаётся в телефоне, для интернета нужен новый пакет.\n"
     : (total
-        ? "Осталось" + (daily ? " на сегодня" : "") + ": <b>" + gb(left) + "</b> из " + gb(total) + (daily ? " в день" : "") + "\n"
+        ? "Осталось" + (daily ? " на сегодня" : "") + ": <b>" + gb(left) + "</b> из " + gb(total, false) + (daily ? " в день" : "") + "\n"
         : "Пакет ещё не активирован.\n") +
       (exp ? "Действует до: <b>" + day(exp) + "</b>\n" : "");
   const cancelled = Boolean(j.order && j.order.cancelled);
@@ -1598,13 +1600,14 @@ async function notifyUsage({ chatId, kind, label, left, total, days, canTopup, m
     : (days <= 0 ? "Пакет заканчивается сегодня"
                  : "Пакет заканчивается через " + days + " " + plural(days, ["день", "дня", "дней"]));
   const body = isData
-    ? ("Осталось " + left + " из " + total + ". При активном интернете это меньше дня. " +
-       (canTopup ? "Гигабайты добавятся на эту же eSIM, переустанавливать ничего не нужно."
-                 : "На этом тарифе добавить трафик нельзя, но можно взять ещё один пакет."))
-    : ((days <= 0 ? "Сегодня последний день действия пакета. "
+    // 09.12.2026: те же короткие формулировки, что в письме (esim.js notifyLetter)
+    ? ("Осталось " + left + " из " + total + ". " +
+       (canTopup ? "Докупите гигабайты: они добавятся на эту же eSIM, переустанавливать ничего не нужно."
+                 : "На этом тарифе трафик не добавить, но можно взять ещё одну eSIM."))
+    : ((days <= 0 ? "Сегодня последний день пакета. "
                   : "Через " + days + " " + plural(days, ["день", "дня", "дней"]) + " пакет перестанет работать. ") +
-       (canTopup ? "Продление продлит и срок, и трафик на этой же eSIM."
-                 : "На этом тарифе продление недоступно — если поездка продолжается, возьмите новый пакет."));
+       (canTopup ? "Продлите его: добавятся и дни, и гигабайты на этой же eSIM."
+                 : "Продлить этот тариф нельзя. Если поездка продолжается, возьмите новый пакет."));
   return send(chatId,
     "<b>" + esc(title) + "</b>\n" + esc(label || "") + "\n\n" + esc(body),
     { reply_markup: { inline_keyboard: [
