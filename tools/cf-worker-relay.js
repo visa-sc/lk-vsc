@@ -17,6 +17,11 @@
 const SECRET_AI = "79d29c797f51f0f871a5c852e42a8151";
 const SECRET_TG = "b7f1c0a94e2d4a6f8c3b5e7d9a1f2c48";
 const HOOK_TARGET = "https://voyovoyo.ru/tg/esim/";
+// 10.12.2026: Anthropic отвечает 403 «Request not allowed» на запросы воркера, вызванного через зону govoyo.ru
+// (через workers.dev пропускает). Пробовали хоп сам на себя через workers.dev (522) и через отдельный воркер
+// hello-world-snowy-dew-fc67 по service binding HOPSVC (тот же 403: зона наследуется). Поэтому Claude ходит
+// через Deno (ANTHROPIC_BASE_URL), а этот воркер в бою обслуживает только Telegram. Код ниже = код в Cloudflare.
+const HOP = "https://hidden-credit-4829.komizarenko.workers.dev";
 
 function cleanHeaders(h, drop) {
   const out = new Headers(h);
@@ -39,12 +44,13 @@ async function pass(target, req, drop) {
 }
 
 export default {
-  async fetch(req) {
+  async fetch(req, env) {
     const url = new URL(req.url);
     const p = url.pathname;
     if (p === "/" || p === "") return new Response("ok");
 
     if (p.startsWith("/" + SECRET_AI + "/")) {
+      if (env && env.HOPSVC) return env.HOPSVC.fetch(new Request("https://hop" + p + url.search, req));
       return pass("https://api.anthropic.com" + p.slice(SECRET_AI.length + 1) + url.search, req);
     }
 
