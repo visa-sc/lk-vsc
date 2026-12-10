@@ -83,7 +83,8 @@ function snapshot() {
   try {
     fs.mkdirSync(SNAP, { recursive: true });
     const cron = execSync("crontab -l", { encoding: "utf8" })
-      .replace(/((?:key|token|pass(?:word)?|secret)=)[^\s&]+/gi, "$1***");
+      .replace(/((?:key|token|pass(?:word)?|secret)=)[^\s&]+/gi, "$1***")
+      .split("\n").filter((l) => !/#dir-[\w-]+\s*$/.test(l)).join("\n");   // служебные строки директора (#dir-*) — не в снимок
     const pm2 = execSync("pm2 jlist", { encoding: "utf8", maxBuffer: 32 << 20 });
     const list = JSON.parse(pm2).map((p) => p.name + "\t" + p.pm2_env.status + "\t" + p.pm2_env.pm_cwd + "\t" +
       (p.pm2_env.pm_exec_path || "")).join("\n");
