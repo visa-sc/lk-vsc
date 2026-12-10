@@ -271,6 +271,16 @@ function buildDepts(counted, workDays, calDays) {
   });
   return depts;
 }
+function kateDepts(people, workDays, calDays) {
+  const d = buildDepts(people, workDays, calDays);
+  // buildDepts округляет до рубля — пересчитываем суммы и средние с копейками.
+  Object.keys(d).forEach((k) => {
+    const sum = people.filter((p) => p.dept === k).reduce((a, p) => a + p.accrued, 0);
+    d[k].accrued = Math.round(sum * 100) / 100;
+    d[k].avg = d[k].staff ? Math.round(sum / d[k].staff * 100) / 100 : null;
+  });
+  return d;
+}
 function nextCol(c) { const n = colToNum(c) + 1; return numToCol(n); }
 function prevCol(c) { const n = colToNum(c) - 1; return n < 1 ? c : numToCol(n); }
 function numToCol(n) { let s = ""; while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; }
@@ -342,6 +352,19 @@ const RU_TITLE = ["Январь", "Февраль", "Март", "Апрель", 
 const ymOfName = (name) => { const p = norm(name).split(" "); const mi = RU_MONTH_IDX[p[0]]; const y = parseInt(p[1], 10); return (mi != null && y) ? y + "-" + String(mi + 1).padStart(2, "0") : null; };
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (_) { return null; } };
 
+// Отдел человека в месяцах Кати — ПО ЕЁ ЖЕ настройке портала (settings.json → fotDeptKeys: «Администрация» →
+// вне отделов и т. д.), чтобы раздел «ФОТ» сходился с расчётом зарплат на портале до копейки (Андрей 10.12.2026).
+// Раньше Кудрину по имени относили в ОО, а на портале она в «Администрации». Нет настройки — наши правила.
+let _kateKeys = null, _kateKeysAt = 0;
+function kateDeptOf(row) {
+  if (!_kateKeys || Date.now() - _kateKeysAt > 5 * 60 * 1000) { const st = readJson(path.join(KATE_ZP_DIR, "settings.json")); _kateKeys = (st && st.fotDeptKeys) || {}; _kateKeysAt = Date.now(); }
+  const g = String(row.dept || row.deptView || "").trim();
+  const k = _kateKeys[g.toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ")];
+  if (k) return k;
+  const name = String(row.name || "").trim();
+  const gHit = DEPT_BY_GROUP.find((x) => x[0].test(g)); if (gHit) return gHit[1];
+  const nHit = DEPT_BY_NAME.find((x) => x[0].test(name)); return nHit ? nHit[1] : "none";
+}
 // Один закрытый месяц Кати → тот же объект, что даёт разбор Google-листа.
 function kateMonth(ym, draft) {
   const closed = draft ? { rows: draft.rows } : readJson(path.join(KATE_ZP_DIR, "closed", ym + ".json"));
@@ -352,10 +375,7 @@ function kateMonth(ym, draft) {
   const people = closed.rows.map((r) => {
     const name = String(r.name || "").trim();
     const group = String(r.dept || r.deptView || "").trim();
-    let dept = "none";
-    const gHit = DEPT_BY_GROUP.find((x) => x[0].test(group));
-    if (gHit) dept = gHit[1];
-    else { const nHit = DEPT_BY_NAME.find((x) => x[0].test(name)); if (nHit) dept = nHit[1]; }
+    const dept = kateDeptOf(r);
     return { name, group, dept, accrued: Number(r.accrued) || 0, vacDays: Number(r.vacDays) || 0,
       hours: r.hours != null ? Number(r.hours) : null, normHours: r.norm != null ? Number(r.norm) : null, counted: !STAFF_EXCLUDE.test(name) };
   }).filter((p) => p.name);
@@ -386,7 +406,11 @@ function kateMonth(ym, draft) {
     avgAccrued: staff ? Math.round(accruedTotal / staff) : null,
     workDays: workDays, calDays: calDays,
     vacDaysTotal: Math.round(counted.reduce((a, p) => a + p.vacDays, 0) * 100) / 100,
-    depts: buildDepts(counted, workDays, calDays),
+    // Отделы — как на портале Кати: все строки расчёта (и Зайцева, Комисаренко, Панфилова — в «вне отделов»),
+    // суммы с копейками. Штат месяца (staff) по-прежнему без них — так же считает и сама Катя.
+    depts: kateDepts(people, workDays, calDays),
+    accruedExact: Math.round(people.reduce((a, p) => a + p.accrued, 0) * 100) / 100,
+    portalAccrued: has(fot.accruedTotal) ? Math.round(fot.accruedTotal * 100) / 100 : null,
     hasDepts: true,
     deptAvgSeed: null,
     source: "work",                                    // подпись в интерфейсе: месяц из модуля Кати
@@ -474,14 +498,15 @@ function merged(data, opts) {
 // Белая зарплата = на руки через зарплатный проект по реестру бухгалтера (regNet)
 // + НДФЛ по реестру (ndfl). Сумма по людям сходится с её «ФОТ через зарплатный
 // проект» до копейки (сентябрь 2026: 1 119 733,04 + 178 078 = 1 297 811,04).
+// Для незакрытого месяца — строки черновика (тот же расчёт Кати: regNet, НДФЛ, отпускные уже есть в открытом
+// месяце; ноябрь 2026: 1 140 860,01 + 181 652 = 1 322 512,01 — ровно её «ФОТ через зарплатный проект»).
 function kateMonthPeople(ym) {
-  const closed = readJson(path.join(KATE_ZP_DIR, "closed", ym + ".json"));
+  let closed = readJson(path.join(KATE_ZP_DIR, "closed", ym + ".json"));
+  if (!closed && _draft[ym] && _draft[ym].data) closed = { rows: _draft[ym].data.rows };
   if (!closed || !Array.isArray(closed.rows)) return null;
   return closed.rows.filter((r) => r && r.name).map((r) => {
     const name = String(r.name).trim(), group = String(r.dept || r.deptView || "").trim();
-    let dept = "none";
-    const gHit = DEPT_BY_GROUP.find((x) => x[0].test(group));
-    if (gHit) dept = gHit[1]; else { const nHit = DEPT_BY_NAME.find((x) => x[0].test(name)); if (nHit) dept = nHit[1]; }
+    const dept = kateDeptOf(r);
     const n2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
     return { name, group, dept, legal: String(r.legalForm || ""), vacDays: n2(r.vacDays), vacPay: n2(r.vacPay), proj: n2(r.regNet), ndfl: n2(r.ndfl) };
   });
@@ -496,7 +521,7 @@ async function getPeople() {
   Object.values(kateMonths()).forEach((m) => {
     const ym = m.year + "-" + String(m.mi + 1).padStart(2, "0");
     const ppl = kateMonthPeople(ym);
-    if (ppl) out[m.month] = { source: "work", people: ppl };
+    if (ppl) out[m.month] = { source: "work", draft: !!m.draft, people: ppl };
   });
   return { ts: g.ts || null, months: out };
 }
@@ -562,9 +587,7 @@ function kateOpenDept(ym, deptKey) {
     if (!rows) return null; let sum = 0, n = 0;
     for (const r of rows) {
       const name = String(r.name || "").trim(); if (!name || STAFF_EXCLUDE.test(name)) continue;
-      const group = String(r.dept || "").trim(); let dept = "none";
-      const gHit = DEPT_BY_GROUP.find((x) => x[0].test(group));
-      if (gHit) dept = gHit[1]; else { const nHit = DEPT_BY_NAME.find((x) => x[0].test(name)); if (nHit) dept = nHit[1]; }
+      const dept = kateDeptOf(r);
       if (dept === deptKey) { sum += Number(r.accrued) || 0; n++; }
     }
     return n ? { accrued: Math.round(sum), people: n, at: c ? c.at : Date.now() } : null;

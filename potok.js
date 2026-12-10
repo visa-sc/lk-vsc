@@ -61,15 +61,6 @@ function pick(rep) {
         if (/ваучер/i.test(String(r.name || ""))) out.voucherExp = (out.voucherExp || 0) + Math.round(Number(r.sum) || 0);
       });
       if (out.voucherExp == null) out.voucherExp = 0;
-      // Строка «ВНЖ» внутри «Сборов» (с сентября 2026: 4,37 / 2,31 / 3,09 млн) — деньги по ВНЖ, их нет
-      // в приходе «Запаса на сборы» (они в бюджете). Из расхода блока вычитаем, сумму держим отдельно
-      // (аудит 10.12.2026: без неё ноябрь +1,17 млн вместо −1,55 млн).
-      let vnj = 0;
-      const isVnj = (r) => /^\s*внж\s*$/i.test(String((r && r.name) || ""));
-      [].concat(c.rows || [], ...(c.subs || []).map((sb) => sb.rows || [])).forEach((r) => { if (isVnj(r)) vnj += Math.round(Number(r.sum) || 0); });
-      if (!vnj) (c.subs || []).forEach((sb) => { if (isVnj(sb)) vnj += Math.round(Number(sb.sum) || 0); });
-      out.sboryVnj = vnj;
-      out.sbory = out.sbory - vnj;
     }
     if (n === "маркетинг" && out.marketing == null) {
       out.marketing = Math.round(Number(c.sum) || 0);

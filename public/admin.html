@@ -4783,7 +4783,7 @@
             const title = document.createElement("span"); title.style.cssText = "font-weight:700;font-size:14px;color:#1d2330;";
             title.textContent = name;
             const meta = document.createElement("span"); meta.style.cssText = "font-size:12.5px;color:#5a6172;";
-            meta.innerHTML = sum + ' <span style="color:#a0a6b3;">· ' + (M.source === "work" ? "work.voyotravel.ru" : "таблица Google") + "</span>";
+            meta.innerHTML = sum + ' <span style="color:#a0a6b3;">· ' + (M.source === "work" ? "work.voyotravel.ru" + (M.draft ? " · месяц у Кати ещё не закрыт, цифры обновляются при её правках" : "") : "таблица Google") + "</span>";
             head.appendChild(arrow); head.appendChild(title); head.appendChild(meta);
             const body = document.createElement("div");
             let open = false;   // по умолчанию всё свёрнуто, раскрывается кликом (Андрей 06.10.2026)
@@ -5326,7 +5326,10 @@
         // взносов; отделы те же, что в средней ЗП выше (первая линия Осипова…Маркина, ОП Маслова…Челышева,
         // ОРК МСК Рагоза…Ларионов, ОРК СПБ Кузнецова…Забельский, оформление Плинер…Кудрина). Январь–апрель
         // разложены по отделам по именам из более поздних месяцев (на тех листах нет «Группы должности»).
-        const DKS = ["pl", "op", "orkMsk", "orkSpb", "oo"];
+        // «Вне отделов» тоже в таблице: тогда «Итого» у месяцев Кати равно «начислено» на её портале до копейки
+        // (Андрей 10.12.2026); у месяцев Кати суммы с копейками.
+        const DKS = ["pl", "op", "orkMsk", "orkSpb", "oo", "none"];
+        const moneyK = (v, m) => (v == null ? "—" : (m && m.source === "work") ? v.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ₽" : money(v));
         const withSum = list.filter((m) => (m.hasDepts || m.deptsFromNames) && m.depts && Object.keys(m.depts).length);
         const withSumCur = withSum.filter((m) => m.year === curY);
         const dSum = (m, k) => { const d = m.depts ? m.depts[k] : null; return d && d.accrued != null ? d.accrued : null; };
@@ -5337,8 +5340,8 @@
             return '<tr><td ' + L + '>' + zpMonthLbl(m) + '</td>'
               + DKS.map(function (k) {
                 const d = m.depts[k];
-                return '<td ' + TD + '>' + (d ? money(d.accrued) + '<span style="color:#9096a3;font-weight:400;"> · ' + d.staff + ' чел.</span>' : "—") + '</td>';
-              }).join("") + '<td ' + TD + '><b>' + money(dTot(m)) + '</b></td></tr>';
+                return '<td ' + TD + '>' + (d ? moneyK(d.accrued, m) + '<span style="color:#9096a3;font-weight:400;"> · ' + d.staff + ' чел.</span>' : "—") + '</td>';
+              }).join("") + '<td ' + TD + '><b>' + moneyK(dTot(m) == null ? null : Math.round(dTot(m) * 100) / 100, m) + '</b></td></tr>';
           });
           const avgS = (fn, sub) => { const v = sub.map(fn).filter((x) => x != null && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
           const sumAvgRow = (sub, label) => '<tr><td ' + TDY.replace("text-align:right", "text-align:left") + '>' + label + '</td>'
@@ -5442,6 +5445,12 @@
         // Нагрузка — самое важное, поэтому идёт первой; дальше деньги и отделы.
         // Каждая секция — своя карточка, иначе три таблицы подряд сливаются в кашу.
         const card = (inner) => inner ? '<div class="vsc-chart" style="margin-bottom:16px;">' + inner + '</div>' : "";
+        // Сверка с порталом Кати: «начислено» раздела против её расчёта зарплат, по каждому её месяцу.
+        const zpChk = list.filter((m) => m.source === "work" && m.portalAccrued != null).map((m) => {
+          const ok = Math.abs((m.accruedExact || 0) - m.portalAccrued) < 0.005;
+          return short(m.month) + (m.draft ? "*" : "") + " " + m.portalAccrued.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ₽ " + (ok ? "✓" : "✗ у нас " + (m.accruedExact || 0).toLocaleString("ru-RU", { minimumFractionDigits: 2 }));
+        });
+        if (zpChk.length && htmlDeptSum) htmlDeptSum += '<div style="font-size:11.5px;color:#6b7280;margin-top:8px;">Сверка с расчётом зарплат на портале (начислено всего): ' + escapeHtml(zpChk.join(" · ")) + '</div>';
         html = card(htmlLoad) + card(htmlPay) + card(htmlDept) + card(htmlDeptSum);
 
         const upd = j.data.ts ? new Date(j.data.ts).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—";

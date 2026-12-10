@@ -8839,8 +8839,7 @@ function vscSboryExpSave(m) { try { fs.writeFileSync(VSC_SBORY_EXP_FILE, JSON.st
 // после перезапуска процесса память пустая и блок висел бы на спиннере.
 const VSC_SBORY_CACHE_FILE = path.join(__dirname, ".vscSboryCache.json");
 // Версия расчёта: при смене источников поднимаем — старый кэш с диска не подхватится.
-const VSC_SBORY_CACHE_V = 5;   // 5 — из расхода «Потока» вычтена строка «ВНЖ» (10.12.2026)
-const _VSC_SBORY_V_OLD = 4;   // 2 — данные Кати; 3 — сброс после ошибки в полях; 4 — возвраты снова из Google-таблицы (06.10.2026)
+const VSC_SBORY_CACHE_V = 6;   // 6 — «ВНЖ» снова в расходе «Сборов»: это тоже сбор, платим партнёру (Андрей 10.12.2026; правку аудита откатили)   // 2 — данные Кати; 3 — сброс после ошибки в полях; 4 — возвраты снова из Google-таблицы (06.10.2026)
 let _sboryCache = { at: 0, data: null }, _sboryRunning = false;
 function _sboryFromDisk() {
   if (_sboryCache.data) return _sboryCache.data;
