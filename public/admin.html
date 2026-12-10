@@ -2826,7 +2826,7 @@
       function vscBuildSeries() {
         const ms = vscData.months || [];
         if (vscGran === "year" || vscGran === "month") {
-          return vscChartMonths().map((m) => ({ x: vscShortMonth(m.name), k: m.total || {} }));
+          return vscChartMonths().map((m) => ({ x: vscShortMonth(m.name), k: m.total || {}, cur: vscIsCurMonthName(m.name) }));
         }
         const m = ms[vscMonthIdx]; if (!m) return [];
         // «Заполненный» период — есть реальная активность (обработанные контакты
@@ -3017,7 +3017,7 @@
           let prevV = null;
           for (let j = i - 1; j >= 0; j--) { if (vals[j] != null) { prevV = vals[j]; break; } }
           const dl = document.createElement("div"); dl.className = "vsc-bar-d";
-          if (s.cur && v != null && (kpi.fmt === "money" || kpi.fmt === "int" || kpi.fmt === "num")) { dl.className = "vsc-bar-d flat"; dl.textContent = "идёт"; dl.title = "Месяц ещё идёт: сравнивать с полным прошлым месяцем нельзя"; }
+          if (s.cur && v != null && kpi.good !== -1 && (kpi.fmt === "money" || kpi.fmt === "int" || kpi.fmt === "num")) { dl.className = "vsc-bar-d flat"; dl.textContent = "идёт"; dl.title = "Месяц ещё идёт: сравнивать с полным прошлым месяцем нельзя"; }
           else if (kpi.noArrow) { /* налоги: стрелка без смысла (▲3988% апрель→май) */ }
           else if (v != null && prevV != null && prevV !== 0) {
             const pct = Math.round((v - prevV) / Math.abs(prevV) * 100);
@@ -4072,7 +4072,7 @@
         // «День»: плитка «Выручка за сегодня» (amoCRM) — среди основных показателей
         // дашборда (рядом с «Набранные контакты», ATV и пр.). Вся выручка по фильтру
         // 3 воронок, дата выручки = сегодня, ВСЕ ответственные. Считается на сервере
-        // ежечасно (пн–пт 10–22, сб–вс 12–20 МСК) низким приоритетом; здесь — готовая сумма из кэша.
+        // каждые 30 минут (пн–пт 10–22, сб–вс 12–20 МСК) низким приоритетом; здесь — готовая сумма из кэша.
         if (vscGran === "day") {
           const dr = vscData.dayRevenue;
           const drT = document.createElement("div"); drT.className = "vsc-tile vsc-tile-dayrev";
@@ -4100,7 +4100,7 @@
               + refreshBtn;
           }
           // «i» с расписанием автообновления (по просьбе Андрея вместо старого тултипа с часами).
-          (function () { const lbl = drT.querySelector(".vsc-tile-l"); if (lbl) lbl.appendChild(vscInfo("<b>Автообновление</b><br>Ежечасно: <b>пн–пт 10:00–22:00</b>, <b>сб–вс 12:00–20:00</b> МСК.<br><br>Считается в фоне с самым низким приоритетом — amoCRM не перегружается. Кнопка «Обновить» — пересчитать вручную.")); })();
+          (function () { const lbl = drT.querySelector(".vsc-tile-l"); if (lbl) lbl.appendChild(vscInfo("<b>Автообновление</b><br>Каждые 30 минут: <b>пн–пт 10:00–22:00</b>, <b>сб–вс 12:00–20:00</b> МСК.<br><br>Считается в фоне с самым низким приоритетом — amoCRM не перегружается. Кнопка «Обновить» — пересчитать вручную.")); })();
           tiles.appendChild(drT);
           if (dayRevAdmin) { const rb = drT.querySelector("#dayRevRefresh"); if (rb) rb.addEventListener("click", function () { vscDayRevRefresh(rb); }); }
         }

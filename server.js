@@ -2248,13 +2248,16 @@ function scheduleDayRevenueHourly() {
   const MSK_OFFSET = 3 * 3600 * 1000, HOUR_MS = 3600 * 1000;
   // На сдвинутой в МСК метке getUTC* дают МСК-стенные часы/день недели (0=вс…6=сб).
   const rangeFor = (d) => { const dow = d.getUTCDay(); return (dow === 0 || dow === 6) ? { from: 12, to: 20 } : { from: 10, to: 22 }; };
+  // С 10.12.2026 — каждые 30 минут (просьба Андрея), тот же самый низкий приоритет amoBg; последний
+  // запуск дня — ровно в верхнюю границу (22:00 / 20:00), без «:30» после неё.
+  const STEP_MS = 30 * 60 * 1000;
   (function nextRun() {
     const mskNow = Date.now() + MSK_OFFSET;
-    let t = Math.floor(mskNow / HOUR_MS) * HOUR_MS + HOUR_MS; // следующий «верх часа» по МСК
-    for (let i = 0; i < 24 * 8; i++) { const d = new Date(t); const hh = d.getUTCHours(); const r = rangeFor(d); if (hh >= r.from && hh <= r.to) break; t += HOUR_MS; }
+    let t = Math.floor(mskNow / STEP_MS) * STEP_MS + STEP_MS; // следующие :00 или :30 по МСК
+    for (let i = 0; i < 48 * 8; i++) { const d = new Date(t); const hh = d.getUTCHours(), mm = d.getUTCMinutes(); const r = rangeFor(d); if (hh >= r.from && (hh < r.to || (hh === r.to && mm === 0))) break; t += STEP_MS; }
     setTimeout(() => { Promise.resolve(amoBg(() => runDayRevenue("cron"))).catch(() => {}); nextRun(); }, Math.max(1000, t - mskNow));
   })();
-  console.log("DAY REVENUE: ежечасно пн–пт 10:00–22:00, сб–вс 12:00–20:00 МСК (низкий приоритет amoBg)");
+  console.log("DAY REVENUE: каждые 30 минут пн–пт 10:00–22:00, сб–вс 12:00–20:00 МСК (низкий приоритет amoBg)");
 }
 app.get("/admin/api/vsc/day-revenue", requireVscAccess, (req, res) => { return res.json({ success: true, data: loadDayRev(), log: _dayRevLog.slice(0, 5) }); });
 app.post("/admin/api/vsc/day-revenue/run", requireAdmin, (req, res) => {
@@ -2271,7 +2274,7 @@ scheduleDayRevenueHourly();
   const c = loadDayRev();
   const mskH = new Date(Date.now() + 3 * 3600 * 1000).getUTCHours();
   const inWork = mskH >= 10 && mskH < 22;
-  const stale = c && c.ts && (Date.now() - c.ts > 61 * 60 * 1000);
+  const stale = c && c.ts && (Date.now() - c.ts > 31 * 60 * 1000);   // шаг 30 минут с 10.12.2026
   if (!c || c.dayKey !== _mskDayKey(Date.now()) || (stale && inWork)) setTimeout(() => { Promise.resolve(amoBg(() => runDayRevenue("startup"))).catch(() => {}); }, 150 * 1000);
 })();
 // В 00:00 МСК обнуляем кэш «Выручки за сегодня» (БЕЗ обращения к amoCRM), чтобы
