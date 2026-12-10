@@ -9434,6 +9434,10 @@ setTimeout(() => { if (!loadDealCycle()) Promise.resolve(amoBg(() => runDealCycl
 // оно не меняется). Результат → .vscFirstTouch.json.
 const VSC_FTOUCH_FILE = path.join(__dirname, ".vscFirstTouch.json");
 let FTOUCH_YEAR = 2026; const FTOUCH_TALK_SEC = 15, FTOUCH_INCALL_WIN = [-600, 300], FTOUCH_WINDOW_DAYS = 75;
+// Не новые заявки — в первое касание не берём (Андрей 10.12.2026): мусор (ОП, «Мусор ВНЖ», «Мусор Китай»,
+// старый мусор скрытой воронки), дубли, спам, «Партнеры и подрядчики» и «Доплата» ОРК. По текущему статусу сделки.
+// Ноябрь 2026: из 414 лидов без касания так ушли 96 доплат, 88 мусора, 42 дубля, спам и партнёры.
+const FTOUCH_SKIP_STATUS = new Set([14761276, 51077859, 81141105, 30611301, 20603859, 50044299, 53838457, 21271227]);
 function loadFirstTouch() { try { return JSON.parse(fs.readFileSync(VSC_FTOUCH_FILE, "utf8")); } catch (_) { return null; } }
 let _ftouchRunning = false;
 async function runFirstTouch(trigger) {
@@ -9471,6 +9475,7 @@ async function runFirstTouch(trigger) {
       for (const l of list) {
         const d = new Date(l.created_at * 1000 + 3 * 3600 * 1000);
         if (d.getUTCFullYear() !== FTOUCH_YEAR) continue;
+        if (FTOUCH_SKIP_STATUS.has(Number(l.status_id))) continue;
         const cids = ((l._embedded && l._embedded.contacts) || []).map((c) => c.id).filter(Boolean);
         leads[l.id] = { t0: l.created_at, m: d.getUTCMonth(), resp: l.responsible_user_id || 0, inT: null, inDur: null, out: null, cids };
       }
