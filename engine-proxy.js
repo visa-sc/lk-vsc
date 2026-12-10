@@ -274,12 +274,27 @@ function mountEarly(app, deps) {
     }
     const headers = { "x-api-key": KEY, "content-type": "application/json", accept: req.headers.accept || "application/json" };
     for (const k of Object.keys(req.headers)) if (/^anthropic-/i.test(k)) headers[k] = req.headers[k];
-    let up;
-    try {
-      up = await fetch(BASE + sub, { method: req.method, headers, body: req.method === "POST" || req.method === "PUT" ? JSON.stringify(body || {}) : undefined, signal: AbortSignal.timeout(15 * 60 * 1000) });
-    } catch (e) {
+    // 10.12.2026 (аудит переводов): обрыв канала или временная ошибка ретранслятора / Anthropic
+    // (502/503/504/529: BOOT_FAILED, DEPLOYMENT_TIMED_OUT, overloaded) — до двух повторов с паузой 3 и 10 с.
+    // Клиенту ещё ничего не отправлено, тело запроса у нас целиком. Раньше — сразу 502 и заказ «ошибка».
+    const payload = req.method === "POST" || req.method === "PUT" ? JSON.stringify(body || {}) : undefined;
+    let up = null, upErr = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt) await new Promise((r) => setTimeout(r, attempt === 1 ? 3000 : 10000));
+      try {
+        up = await fetch(BASE + sub, { method: req.method, headers, body: payload, signal: AbortSignal.timeout(15 * 60 * 1000) });
+        upErr = null;
+      } catch (e) { up = null; upErr = e; console.warn("engine-proxy: канал до Anthropic (попытка " + (attempt + 1) + "): " + e.message); continue; }
+      if ([502, 503, 504, 529].indexOf(up.status) >= 0 && attempt < 2) {
+        console.warn("engine-proxy: ретранслятор ответил " + up.status + " (попытка " + (attempt + 1) + ") — повторяю");
+        try { if (up.body) await up.body.cancel(); } catch (_) {}
+        continue;
+      }
+      break;
+    }
+    if (!up) {
       if (econ && econ.after) econ.after(0);
-      return res.status(502).json({ type: "error", error: { type: "api_error", message: "канал до Anthropic: " + e.message } });
+      return res.status(502).json({ type: "error", error: { type: "api_error", message: "канал до Anthropic: " + ((upErr && upErr.message) || "нет ответа") } });
     }
     // Подстраховка: новая модель ответила ошибкой (не лимит и не перегрузка общей очереди) — тот же запрос
     // уходит на прежнюю модель, клиент получает обычный ответ. Клиенту ещё ничего не отправлено.

@@ -37,8 +37,10 @@ const DIR = path.join(__dirname, ".translate");
 const FILES_DIR = path.join(DIR, "files");
 const STORE_FILE = path.join(DIR, "orders.json");
 
-const MAX_ORDERS = 500;
-const MAX_TOTAL_SRC = 45 * 1024 * 1024; // крупные PDF режем на части сами (ensureChunks)
+// ПРАВКА АНДРЕЯ 10.12.2026 (аудит): 500 заказов — это ~2 месяца; ссылки на скачивание и загрузка перевода переводчика
+// по старым заказам умирали раньше, чем файлы чистятся (60 дней). 1200 — с запасом на 60 дней.
+const MAX_ORDERS = 1200;
+const MAX_TOTAL_SRC = 100 * 1024 * 1024; // крупные PDF режем на части сами (ensureChunks); ПРАВКА АНДРЕЯ 10.12.2026 (аудит): 80 → 100 МБ
 const MAX_LESSONS_IN_PROMPT = 40;
 
 function ensureDirs() {
@@ -56,7 +58,13 @@ function store() {
 }
 function save() {
   ensureDirs();
-  try { fs.writeFileSync(STORE_FILE, JSON.stringify(store(), null, 2), "utf8"); } catch (e) { console.error("translate save:", e.message); }
+  // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): пишем во временный файл и переименовываем — при сбое посреди записи
+  // orders.json (все заказы, правила, очередь в портал) не останется обрезанным.
+  try {
+    const tmp = STORE_FILE + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(store(), null, 2), "utf8");
+    fs.renameSync(tmp, STORE_FILE);
+  } catch (e) { console.error("translate save:", e.message); }
 }
 
 function newId() { return crypto.randomBytes(6).toString("hex"); }
@@ -113,7 +121,7 @@ function mimeByExt(fn) {
   return { ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".doc": "application/msword", ".txt": "text/plain; charset=utf-8", ".html": "text/html; charset=utf-8" }[e] || "application/octet-stream";
 }
 // Что умеем переводить как исходник.
-const SRC_EXT = [".pdf", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".docx", ".txt"];
+const SRC_EXT = [".pdf", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".docx", ".txt", ".heic", ".heif"]; // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): HEIC/HEIF — фото с iPhone, при приёме переводим в JPG
 function srcSupported(name) { return SRC_EXT.indexOf(path.extname(String(name || "")).toLowerCase()) >= 0; }
 
 // Контент-блоки Claude из исходников заказа (PDF → document, фото → image,
@@ -126,7 +134,11 @@ function srcSupported(name) { return SRC_EXT.indexOf(path.extname(String(name ||
 // равно другой, там кэш только удорожил бы первый запрос на 25%.
 async function srcBlocks(order, cache, files) {
   const blocks = await srcBlocksRaw(order, files);
-  if (cache && blocks.length) blocks[blocks.length - 1] = Object.assign({}, blocks[blocks.length - 1], { cache_control: { type: "ephemeral" } });
+  // CACHE-1H (05.10.2026): кэш на час, а не на 5 минут. Правки по заказу приходят
+  // в среднем через ~30 минут, 5-минутный кэш к ним остывал, и запись (×1,25)
+  // оплачивалась впустую: за 30 дней прочитано 2% входа. Часовая запись стоит ×2,
+  // чтение по-прежнему ×0,1 — окупается со второго прохода по тому же документу.
+  if (cache && blocks.length) blocks[blocks.length - 1] = Object.assign({}, blocks[blocks.length - 1], { cache_control: { type: "ephemeral", ttl: "1h" } });
   return blocks;
 }
 async function srcBlocksRaw(order, files) {
@@ -213,6 +225,7 @@ async function splitByPages(order, perPart) {
   if (!changed) return false;
   if (!order.srcOriginal || !order.srcOriginal.length) order.srcOriginal = base;
   order.src = out;
+  order.batchMax = 1;   // ПРАВКА АНДРЕЯ 10.12.2026: части не склеивать обратно (см. srcBatches)
   save();
   return true;
 }
@@ -224,7 +237,10 @@ function srcBatches(order) {
   for (const f of order.src) {
     let size = 0;
     try { size = fs.statSync(path.join(FILES_DIR, f.file)).size; } catch (_) {}
-    if (cur > 0 && cur + size > REQ_BUDGET) { batches.push([]); cur = 0; }
+    // ПРАВКА АНДРЕЯ 10.12.2026: после нарезки по страницам (splitByPages) каждая часть — ОТДЕЛЬНЫЙ запрос.
+    // Раньше лёгкие страницы снова склеивались в пачки по весу файла, и плотная выписка опять не влезала
+    // в ответ модели (VT-0908, 07.12: Газпромбанк, 6 стр., ошибка «обрезан по лимиту»).
+    if (cur > 0 && (cur + size > REQ_BUDGET || (order.batchMax && batches[batches.length - 1].length >= order.batchMax))) { batches.push([]); cur = 0; }
     batches[batches.length - 1].push(f);
     cur += size;
   }
@@ -302,7 +318,29 @@ const SYS_COMMON = [
 function isNetworkError(e) {
   return !(e && e.status) && /fetch failed|network|ECONN|ETIMEDOUT|EAI_AGAIN|handshake|socket|terminated|aborted|Connection error/i.test(String((e && e.message) || e));
 }
+// ПРАВКА АНДРЕЯ 10.12.2026 (аудит): временная ошибка канала (обрыв потока, перезапуск шлюза, 502/503/504/529 от
+// ретранслятора или Anthropic) — повторяем тот же запрос с паузой, а не роняем заказ.
+// Раньше SDK повторял только начало запроса, а обрыв посреди потока сразу давал «ошибку»
+// и ручной «Повтор». Паузы покрывают перезапуск основного приложения (~20 с).
+// Лимит (429), отказ модели и «обрезан по лимиту» не повторяем — это не временное.
+function isTransientError(e) {
+  if (!e) return false;
+  if (isNetworkError(e)) return true;
+  if ([500, 502, 503, 504, 529].indexOf(Number(e.status)) >= 0) return true;
+  return /overloaded|DEPLOYMENT_TIMED_OUT|BOOT_FAILED|канал до Anthropic/i.test(String(e.message || e));
+}
+const RETRY_PAUSES = [15000, 45000, 120000];
 async function runClaude(params) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await runClaudeChannel(params); }
+    catch (e) {
+      if (attempt >= RETRY_PAUSES.length || !isTransientError(e)) throw e;
+      console.warn("translate: временная ошибка канала (" + String((e && e.message) || e).slice(0, 120) + ") — повтор " + (attempt + 1) + " через " + RETRY_PAUSES[attempt] / 1000 + " с");
+      await new Promise((r) => setTimeout(r, RETRY_PAUSES[attempt]));
+    }
+  }
+}
+async function runClaudeChannel(params) {
   try { return await runClaudeOnce(params); }
   catch (e) {
     // Основной канал оборвался, а запасной настроен — переключаемся и повторяем.
@@ -350,6 +388,22 @@ async function runClaudeJson(params, schema) {
   return { json: parseJsonLoose(r2.text), usage: r2.usage };
 }
 
+// ПРАВКА АНДРЕЯ 10.12.2026 (аудит): заявленная транслитерация относится ТОЛЬКО к заявителю. За 2 месяца 38 из 50
+// критичных замечаний проверки — ФИО других людей (родители, спонсор, работодатель), к которым
+// модель применяла транслитерацию заявителя; однажды вписала ФИО заявителя вместо другого человека.
+function translitRule(t) {
+  return "Транслитерация ФИО ЗАЯВИТЕЛЯ (использовать именно её, но ТОЛЬКО для самого заявителя): " + t + "\n" +
+    "- ФИО всех остальных людей в документе (родители, супруг(а), дети, спонсор, работодатель, руководитель, главный бухгалтер, подписанты, сотрудники банка) — НЕ заявитель: каждое такое ФИО переводи строго по тому, что написано в оригинале у этого человека; если оно уже есть латиницей в самом документе — бери оттуда, иначе транслитерируй по правилам загранпаспорта РФ (ICAO).\n" +
+    "- Подставлять ФИО заявителя на место другого человека или переносить на других людей части транслитерации заявителя (фамилию, отчество) ЗАПРЕЩЕНО, даже если фамилии похожи.";
+}
+// ПРАВКА АНДРЕЯ 10.12.2026 (аудит): язык оригинала из заказа портала (раньше задание было жёстко «с русского»).
+function srcLangPhrase(p) {
+  const s = String((p && p.srcLang) || "").trim().toLowerCase();
+  const t = String((p && p.targetLang) || "").trim().toLowerCase();
+  if (!s || /^(ru|рус)/.test(s)) return "с русского";
+  if (s === t || (/^(en|англ)/.test(s) && /^(en|англ)/.test(t))) return "с языка оригинала";
+  return "с языка оригинала (по заказу: " + s + "; если фактический язык документа другой — переводи с фактического)";
+}
 function langName(code) { if (code === "en" || !code) return "английский"; if (code === "other") return "язык, указанный в комментарии заказа"; return code; }
 function stripFences(t) { return String(t || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/```\s*$/i, ""); }
 // Перевод обязан состоять только из <section class="page">…</section>.
@@ -485,6 +539,61 @@ function wantedPages(order, html) {
   return p > 0 ? p : 0;
 }
 
+// ПРАВКА АНДРЕЯ 10.12.2026 (аудит) (п. 4 «принимать всё»): тяжёлые фото больше не отказ, а ужатие на приёме.
+// Модель не берёт картинку тяжелее ~7,5 МБ (10 МБ после base64, случай КЗ18), а внутри всё равно
+// уменьшает её, поэтому ужимаем сами тем же Chromium, что собирает PDF: JPEG, длинная сторона ≤ 4000 px.
+// Поворот по EXIF Chromium применяет сам. HEIC/HEIF (iPhone) переводим в JPG пакетом heic-convert.
+const IMG_MAX_BYTES = Math.round(4.5 * 1024 * 1024);
+async function shrinkImage(buf, mime) {
+  const b = await pdfBrowser();
+  if (!b) return null;
+  const page = await b.newPage();
+  try {
+    await page.setContent("<html><body></body></html>");
+    const out = await page.evaluate(async (src, maxBytes) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const w = img.naturalWidth, h = img.naturalHeight;
+      let res = null;
+      for (const [edge, q] of [[4000, 0.88], [3200, 0.85], [2600, 0.82], [2000, 0.8]]) {
+        const k = Math.min(1, edge / Math.max(w, h));
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+        const ctx = c.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        res = c.toDataURL("image/jpeg", q);
+        if (res.length * 0.75 <= maxBytes) break;
+      }
+      return res ? res.split(",")[1] : null;
+    }, "data:" + mime + ";base64," + buf.toString("base64"), IMG_MAX_BYTES);
+    return out ? Buffer.from(out, "base64") : null;
+  } finally { await page.close().catch(() => {}); }
+}
+async function normalizeUpload(buf, name) {
+  let ext = path.extname(String(name || "")).toLowerCase();
+  if (ext === ".heic" || ext === ".heif") {
+    try {
+      const convert = require("heic-convert");
+      buf = Buffer.from(await convert({ buffer: buf, format: "JPEG", quality: 0.9 }));
+      name = String(name).replace(/\.(heic|heif)$/i, ".jpg"); ext = ".jpg";
+    } catch (e) {
+      throw new Error("Не смог открыть фото «" + name + "» (HEIC): " + String((e && e.message) || e).slice(0, 80) + ". Пересохраните его в JPG.");
+    }
+  }
+  if (/^\.(jpe?g|png|webp|gif)$/.test(ext) && buf.length > IMG_MAX_BYTES) {
+    try {
+      const small = await shrinkImage(buf, mimeByExt("x" + ext));
+      if (small && small.length < buf.length) {
+        console.log("translate: фото «" + name + "» ужато " + Math.round(buf.length / 1e5) / 10 + " → " + Math.round(small.length / 1e5) / 10 + " МБ");
+        buf = small; name = String(name).replace(/\.[^.]+$/, ".jpg");
+      }
+    } catch (e) { console.warn("translate: не ужал фото «" + name + "»:", String((e && e.message) || e).slice(0, 120)); }
+  }
+  return { buf, name };
+}
+
 async function htmlToPdf(fullHtml, landscape) {
   const b = await pdfBrowser();
   if (!b) throw new Error("puppeteer не установлен");
@@ -577,7 +686,7 @@ async function runCheck(order, html, files) {
   const task = [
     "РЕЖИМ: редактор-контролёр. Выше — оригинал документа, ниже — перевод. Найди ВСЕ расхождения: неверные/пропущенные цифры, суммы, даты, номера, ошибки транслитерации ФИО, пропущенные строки/страницы, смысловые ошибки. Мелкие стилистические замечания помечай как info.",
     "Отвечай строго JSON по схеме: {verdict: ok|warnings|errors, summary: краткий итог по-русски, issues: [{severity: critical|warning|info, where, original, translated, note}]}. Если всё точно — verdict ok и пустой issues.",
-    p.translit ? "Заявленная транслитерация ФИО: " + p.translit : "",
+    p.translit ? "Заявленная транслитерация ФИО ЗАЯВИТЕЛЯ: " + p.translit + ". Она относится ТОЛЬКО к заявителю. ФИО других людей (родители, спонсор, работодатель, подписанты) сверяй с оригиналом: правильно, если они переданы как в документе или по стандарту загранпаспорта (ICAO), а НЕ транслитерацией заявителя. ФИО заявителя, вписанное вместо другого человека, — critical." : "", // ПРАВКА АНДРЕЯ 10.12.2026 (аудит)
     "Перевод на проверку:\n\n" + html,
   ].filter(Boolean).join("\n\n");
   return runClaudeJson({
@@ -589,20 +698,24 @@ async function runCheck(order, html, files) {
 }
 
 // ── Пайплайн перевода (+ авто-исправление по критичным замечаниям) ────────
+// ПРАВКА АНДРЕЯ 10.12.2026 (аудит): общий текст задания на исправление (одиночный и пакетный режим).
+const REVISE_HEAD = "\n\nСейчас ты ИСПРАВЛЯЕШЬ свой предыдущий перевод по замечаниям контролёра. Верни ПОЛНЫЙ исправленный HTML-перевод целиком (не только исправленные места), тем же форматом.\n\nТекущий перевод:\n\n";
+const REVISE_ISSUES = "\n\nЗамечания контролёра (исправь все критичные и по возможности остальные):\n";
+function criticalOf(check) { return ((check && check.issues) || []).filter((i) => i && i.severity === "critical"); }
 async function pipelineTranslate(order) {
   order.status = "translating"; order.error = null; save();
   const p = order.params || {};
   // Инструкции переводчика живут в сообщении пользователя (после документа), а
   // не в system — так system остаётся одинаковым во всех проходах и кэш работает.
   const transTask = [
-    "РЕЖИМ: переводчик. Переведи приложенный выше документ полностью, страница за страницей, с русского на " + langName(p.targetLang) + " язык по стандартам сертифицированного перевода для подачи на визу.",
+    "РЕЖИМ: переводчик. Переведи приложенный выше документ полностью, страница за страницей, " + srcLangPhrase(p) + " на " + langName(p.targetLang) + " язык по стандартам сертифицированного перевода для подачи на визу.", // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): язык оригинала из заказа
     "- Сохраняй структуру документа максимально близко к оригиналу: таблицы — таблицами (<table>), шапки, реквизиты, порядок строк.",
     "Формат ответа: ТОЛЬКО HTML-фрагмент без markdown и без ```-ограждений.",
     "Каждая страница оригинала — отдельный <section class=\"page\">; если страница оригинала АЛЬБОМНАЯ (горизонтальная) — помечай её <section class=\"page landscape\">.",
     "В начале первой страницы добавь строку-заголовок вида: <p class=\"tr-note\"><i>Translation from Russian into English</i></p> (язык подставь по факту).",
     "Используй простой HTML: h3/p/table/tr/td/b/i, таблицам добавляй border=\"1\" cellspacing=\"0\" cellpadding=\"4\".",
     "Колонкам таблиц задавай ширины ПРОПОРЦИОНАЛЬНО оригиналу — в процентах, через style у ячеек ПЕРВОЙ строки: <td style=\"width:15%\">…; сумма по строке ≈ 100%. Узкие колонки (даты, суммы) не делай шире, чем в оригинале.",
-    p.translit ? "Транслитерация ФИО клиента (использовать именно её): " + p.translit : "",
+    p.translit ? translitRule(p.translit) : "", // ПРАВКА АНДРЕЯ 10.12.2026 (аудит)
     p.country ? "Направление подачи (страна): " + p.country : "",
     p.note ? "Комментарий к заказу: " + p.note : "",
     order.chat && order.chat.text ? "Исходное сообщение заказа из рабочего чата (контекст): " + order.chat.text : "",
@@ -625,12 +738,35 @@ async function pipelineTranslate(order) {
         output_config: { effort: effortMain() },
         messages: [{ role: "user", content: [...(await srcBlocks(order, true, batches[bi])), { type: "text", text: partTask }] }],
       });
-      const partHtml = sectionsOnly(stripFences(r.text));
+      let partHtml = sectionsOnly(stripFences(r.text));
       trackUsage(order, "translate" + (bi || ""), model(), r.usage);
       order.status = "checking"; save();
       const chk = await runCheck(order, partHtml, batches[bi]);
       trackUsage(order, "check" + (bi || ""), modelCheck(), chk.usage);
-      if (chk.json) { verdicts.push(chk.json.verdict); if (chk.json.summary) summaries.push("Часть " + (bi + 1) + ": " + chk.json.summary); issuesAll.push(...(chk.json.issues || [])); }
+      // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): автоисправление и в многостраничных документах — по каждой части
+      // с критичными замечаниями (раньше пакетный режим отдавал их как есть).
+      let partCheck = chk.json;
+      if (partCheck && criticalOf(partCheck).length) {
+        try {
+          order.status = "revising"; save();
+          const rev = await runClaude({
+            model: model(), max_tokens: 60000,
+            system: SYS_COMMON,
+            output_config: { effort: effortMain() },
+            messages: [{ role: "user", content: [...(await srcBlocks(order, true, batches[bi])), { type: "text", text: partTask + REVISE_HEAD + partHtml + REVISE_ISSUES + JSON.stringify(partCheck.issues, null, 1) }] }],
+          });
+          trackUsage(order, "revise" + (bi || ""), model(), rev.usage);
+          const revHtml = sectionsOnly(stripFences(rev.text));
+          if (/<section/i.test(revHtml)) {
+            partHtml = revHtml;
+            order.status = "checking"; save();
+            const chk2 = await runCheck(order, partHtml, batches[bi]);
+            trackUsage(order, "check2-" + bi, modelCheck(), chk2.usage);
+            if (chk2.json) { partCheck = chk2.json; partCheck.revised = true; }
+          }
+        } catch (e) { console.warn("translate: автоисправление части " + (bi + 1) + " не вышло, оставляю как есть:", String((e && e.message) || e).slice(0, 150)); }
+      }
+      if (partCheck) { verdicts.push(partCheck.verdict); if (partCheck.summary) summaries.push("Часть " + (bi + 1) + ": " + partCheck.summary); issuesAll.push(...(partCheck.issues || [])); }
       htmlAll += "\n" + partHtml;
     }
     order.progress = null;
@@ -639,7 +775,7 @@ async function pipelineTranslate(order) {
       summary: summaries.join(" "),
       issues: issuesAll,
     };
-    // Авто-исправление в пакетном режиме пропускаем: замечания видны в отчёте.
+    order.check.critical = criticalOf(order.check).length; // ПРАВКА АНДРЕЯ 10.12.2026 (аудит)
     await buildOutputs(order, htmlAll.trim());
     order.status = "done"; order.doneAt = Date.now(); save();
     try { await enrichMeta(order, htmlAll); } catch (e) { console.warn("enrichMeta:", e.message); }
@@ -662,24 +798,33 @@ async function pipelineTranslate(order) {
   trackUsage(order, "check", modelCheck(), chk.usage);
 
   // Авто-исправление: если проверка нашла критичные ошибки — правим и проверяем ещё раз.
-  const critical = (order.check.issues || []).filter((i) => i.severity === "critical");
-  if (critical.length) {
-    order.status = "revising"; save();
-    const rev = await runClaude({
-      model: model(), max_tokens: 60000,
-      system: SYS_COMMON,
-      output_config: { effort: effortMain() },
-      messages: [{ role: "user", content: [...(await srcBlocks(order, true)), { type: "text", text: transTask + "\n\nСейчас ты ИСПРАВЛЯЕШЬ свой предыдущий перевод по замечаниям контролёра. Верни ПОЛНЫЙ исправленный HTML-перевод целиком (не только исправленные места), тем же форматом.\n\nТекущий перевод:\n\n" + html + "\n\nЗамечания контролёра (исправь все критичные и по возможности остальные):\n" + JSON.stringify(order.check.issues, null, 1) }] }],
-    });
-    html = stripFences(rev.text);
-    await buildOutputs(order, html);
-    trackUsage(order, "revise", model(), rev.usage);
-    order.status = "checking"; save();
-    chk = await runCheck(order, html);
-    order.check = chk.json || order.check;
-    order.check.revised = true;
-    trackUsage(order, "check2", modelCheck(), chk.usage);
+  // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): до двух кругов (раньше один, и после него критичное уходило как «готово»);
+  // сбой самого исправления больше не роняет заказ — остаётся готовый перевод первого прохода.
+  for (let round = 1; round <= 2 && criticalOf(order.check).length; round++) {
+    try {
+      order.status = "revising"; save();
+      const rev = await runClaude({
+        model: model(), max_tokens: 60000,
+        system: SYS_COMMON,
+        output_config: { effort: effortMain() },
+        messages: [{ role: "user", content: [...(await srcBlocks(order, true)), { type: "text", text: transTask + REVISE_HEAD + html + REVISE_ISSUES + JSON.stringify(order.check.issues, null, 1) }] }],
+      });
+      trackUsage(order, round === 1 ? "revise" : "revise" + round, model(), rev.usage);
+      const revHtml = stripFences(rev.text);
+      if (!/<section/i.test(revHtml)) break;
+      html = revHtml;
+      await buildOutputs(order, html);
+      order.status = "checking"; save();
+      chk = await runCheck(order, html);
+      order.check = chk.json || order.check;
+      order.check.revised = true;
+      trackUsage(order, round === 1 ? "check2" : "check" + (round + 1), modelCheck(), chk.usage);
+    } catch (e) {
+      console.warn("translate: автоисправление (круг " + round + ") не вышло, оставляю как есть:", String((e && e.message) || e).slice(0, 150));
+      break;
+    }
   }
+  order.check.critical = criticalOf(order.check).length; // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): видно порталу и недельной сводке
   order.status = "done"; order.doneAt = Date.now(); save();
   try { await enrichMeta(order, html); } catch (e) { console.warn("enrichMeta:", e.message); }
 }
@@ -697,6 +842,9 @@ function trackUsage(order, phase, modelId, usage) {
     at: Date.now(), phase, model: modelId,
     in: usage.input_tokens || 0, out: usage.output_tokens || 0,
     cw: usage.cache_creation_input_tokens || 0, cr: usage.cache_read_input_tokens || 0,
+    // CACHE-1H: часовая запись стоит ×2 вместо ×1,25 — храним её отдельно, чтобы
+    // старые заказы (5-минутный кэш) не пересчитались задним числом.
+    cw1h: (usage.cache_creation && usage.cache_creation.ephemeral_1h_input_tokens) || 0,
   });
   if (order.spend.length > 200) order.spend.splice(0, order.spend.length - 200);
 }
@@ -759,7 +907,7 @@ async function pipelineCorrect(order, instruction, author) {
   const withSrc = totalSrcSize(order) <= REQ_BUDGET;
   const task = "РЕЖИМ: переводчик, правка. " + (withSrc ? "Выше — оригинал, ниже" : "Оригинал не приложен (слишком большой) — работай по тексту перевода. Ниже") + " — текущий перевод (HTML) и корректировка от заказчика. Внеси правку и верни ПОЛНЫЙ исправленный HTML-перевод целиком, тем же форматом (<section class=\"page\">, таблицы <table>), без markdown и ```-ограждений. Ничего не ломай в местах, которых правка не касается."
     + lessonsPromptBlock()
-    + "\n\nТекущий перевод:\n\n" + html + "\n\nКорректировка заказчика (выполни её):\n" + instruction + (p.translit ? "\n\nТранслитерация ФИО: " + p.translit : "");
+    + "\n\nТекущий перевод:\n\n" + html + "\n\nКорректировка заказчика (выполни её):\n" + instruction + (p.translit ? "\n\nТранслитерация ФИО: " + p.translit + " (только для заявителя; ФИО других людей — как в оригинале, по ICAO; не подставлять ФИО заявителя вместо других)" : ""); // ПРАВКА АНДРЕЯ 10.12.2026 (аудит)
   const r = await runClaude({
     model: model(), max_tokens: 60000,
     system: SYS_COMMON,
@@ -858,7 +1006,7 @@ function orderCost(o) {
   if (Array.isArray(o.spend) && o.spend.length) {
     for (const e of o.spend) {
       const rate = PRICES[e.model] || PRICES["claude-sonnet-5"];
-      usd += ((e.in || 0) + (e.cr || 0) * 0.1 + (e.cw || 0) * 1.25) * rate[0] / 1e6 + (e.out || 0) * rate[1] / 1e6;
+      usd += ((e.in || 0) + (e.cr || 0) * 0.1 + (e.cw || 0) * 1.25 + (e.cw1h || 0) * 0.75) * rate[0] / 1e6 + (e.out || 0) * rate[1] / 1e6; // CACHE-1H
     }
     return { usd, exact: true };
   }
@@ -949,6 +1097,19 @@ async function portalFlush() {
     if (changed) save();
   } finally { _portalFlushing = false; }
 }
+// ПРАВКА АНДРЕЯ 10.12.2026 (аудит): сырой текст ошибки → понятная менеджеру фраза с действием.
+function humanError(raw) {
+  const r = String(raw || "");
+  if (!r) return "";
+  const tech = " [тех.: " + r.replace(/\s+/g, " ").slice(0, 90) + "]";
+  if (/обрезан по лимиту/i.test(r)) return "Документ слишком плотный: перевод не уместился в ответ даже по одной странице. Нажмите «Повторить заказ»; если не поможет — разделите файл на части." + tech;
+  if (/image exceeds|too large|слишком больш|413/i.test(r)) return "Файл слишком большой для переводчика. Пересохраните его поменьше (фото — до 7 МБ) и оформите заново." + tech;
+  if (/бюджет|budget|rate_limit|429/i.test(r)) return "Сервис перевода исчерпал суточный лимит. Нажмите «Повторить заказ» завтра утром или напишите Андрею." + tech;
+  if (/refusal|отклонила запрос/i.test(r)) return "Модель отказалась переводить этот документ. Закажите его у переводчика." + tech;
+  if (/не поддерживается|Формат/i.test(r)) return "Формат файла не поддерживается: пересохраните в PDF или JPG и оформите заново." + tech;
+  if (isTransientError({ message: r }) || /\b5\d\d\b|timeout|timed out|Connection/i.test(r)) return "Оборвался канал к сервису перевода. Нажмите «Повторить заказ» — переведутся только упавшие файлы." + tech;
+  return "Техническая ошибка перевода. Нажмите «Повторить заказ»; если повторится — напишите Андрею." + tech;
+}
 function portalGroupOrders(number) { return store().orders.filter((o) => o.portal && o.portal.number === number); }
 // Итоговый отчёт по группе заказов одного номера (ЕЗ7): шлём, когда все файлы
 // группы дошли до терминального статуса. Дедуп по подписи — чтобы ретраи и
@@ -961,6 +1122,8 @@ function portalGroupReport(number, opts) {
   if (busy) return;
   const errs = list.filter((o) => o.status === "error");
   const cost = Math.round(list.reduce((s, o) => s + orderCost(o).usd, 0) * RUB_RATE * 100) / 100;
+  // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): критичные замечания, оставшиеся после автоисправления, — менеджеру до подачи.
+  const warnCrit = [];
   const pages = list.reduce((s, o) => s + ((o.meta && o.meta.pages) || 0), 0);
   // Формат результата — по полю to заказа (ТЗ Кати): PDF → PDF, DOCX → DOCX;
   // JPG/PNG/TXT → PDF (постранично). Если нужного формата нет — отдаём что есть
@@ -980,6 +1143,8 @@ function portalGroupReport(number, opts) {
       // Не уложились в число страниц оригинала — менеджер должен знать до подачи
       if (hasPdf && o.pdfNote) notes.push(srcName + ": " + o.pdfNote);
     }
+    const crit = o.status === "done" ? criticalOf(o.check) : [];
+    if (crit.length) warnCrit.push(srcName + ": " + crit.slice(0, 2).map((i) => String(i.where || "").slice(0, 60) + (i.note ? " — " + String(i.note).slice(0, 90) : "")).join("; "));
     if (!hasPdf && !hasDocx && o.files && o.files.html) files.push({ name: "Перевод (веб-версия): " + srcName, url: base + "html" });
   }
   const payload = {
@@ -988,8 +1153,12 @@ function portalGroupReport(number, opts) {
     cost, orderId: "grp-" + number, files,
   };
   if (pages) payload.pages = pages;
-  if (errs.length) payload.error = errs.map((o) => o.error).filter(Boolean).join("; ").slice(0, 500);
-  else if (notes.length) payload.error = notes.join("; ").slice(0, 500);
+  // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): вместо сырого кода ошибки — что случилось и что нажать (тех. текст в конце, коротко).
+  if (errs.length) payload.error = errs.map((o) => humanError(o.error)).filter(Boolean).filter((t, i, a) => a.indexOf(t) === i).join("; ").slice(0, 500);
+  else {
+    if (warnCrit.length) notes.unshift("ПРОВЕРЬТЕ ПЕРЕД ПОДАЧЕЙ, контролёр нашёл критичное: " + warnCrit.join(" | "));
+    if (notes.length) payload.error = notes.join("; ").slice(0, 500);
+  }
   const st = store();
   st.portalSent = st.portalSent || {};
   const sig = payload.status + "|" + cost + "|" + files.length;
@@ -1419,7 +1588,7 @@ function mount(app, deps) {
     if (pk && (String(req.query.key || "") === pk || String(req.headers["x-portal-key"] || "") === pk)) { req.staff = { role: "portal", name: "портал work." }; return next(); }
     return res.status(401).json({ success: false, message: "Нет доступа" });
   }
-  const up = multer({ storage: multer.memoryStorage(), limits: { fileSize: 45 * 1024 * 1024, files: 40 } });
+  const up = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024, fieldSize: 100 * 1024 * 1024, files: 40 } }); // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): 80 → 100 МБ
 
   // С 16.08 редизайн (translate2.html) — основная страница /translate; движок, API и данные общие.
   // Старая вёрстка доступна на /translate_old, /translate_v2 остаётся редиректом со старых ссылок.
@@ -1567,7 +1736,7 @@ function mount(app, deps) {
       const files = req.files || [];
       if (!files.length) return res.status(400).json({ success: false, message: "Прикрепите файл (PDF, DOCX или фото)" });
       const total = files.reduce((s, f) => s + f.size, 0);
-      if (total > MAX_TOTAL_SRC) return res.status(413).json({ success: false, message: "Слишком большие файлы (лимит 45 МБ на заказ)" });
+      if (total > MAX_TOTAL_SRC) return res.status(413).json({ success: false, message: "Слишком большие файлы (лимит 80 МБ на заказ)" });
       const named = files.map((f) => ({ f, name: Buffer.from(f.originalname, "latin1").toString("utf8") }));
       const bad = named.find((x) => !srcSupported(x.name));
       if (bad) return res.status(400).json({ success: false, message: "Формат «" + bad.name + "» не поддерживается. Можно: PDF, DOCX, TXT, JPG/PNG/WEBP." });
@@ -1660,7 +1829,7 @@ function mount(app, deps) {
     for (const e of entries) {
       if ((e.at || 0) < ts) continue;
       const rate = PRICES[e.model] || PRICES["claude-sonnet-5"];
-      usd += ((e.in || 0) + (e.cr || 0) * 0.1 + (e.cw || 0) * 1.25) * rate[0] / 1e6 + (e.out || 0) * rate[1] / 1e6;
+      usd += ((e.in || 0) + (e.cr || 0) * 0.1 + (e.cw || 0) * 1.25 + (e.cw1h || 0) * 0.75) * rate[0] / 1e6 + (e.out || 0) * rate[1] / 1e6; // CACHE-1H
     }
     return usd;
   }
@@ -1854,14 +2023,20 @@ function mount(app, deps) {
     // Валидация до создания заказов — чтобы не оставить полгруппы при ошибке.
     for (let i = 0; i < files.length; i++) {
       const name = Buffer.from(files[i].originalname, "latin1").toString("utf8");
-      if (!srcSupported(name)) return res.status(400).json({ success: false, message: "Формат «" + name + "» не поддерживается. Можно: PDF, DOCX, TXT, JPG/PNG/WEBP." });
-      if (files[i].size > MAX_TOTAL_SRC) return res.status(413).json({ success: false, message: "Файл «" + name + "» больше 45 МБ" });
+      if (!srcSupported(name)) return res.status(400).json({ success: false, message: "Формат «" + name + "» не поддерживается. Можно: PDF, DOCX, TXT, JPG/PNG/WEBP/HEIC." });
+      if (files[i].size > MAX_TOTAL_SRC) return res.status(413).json({ success: false, message: "Файл «" + name + "» больше 100 МБ" });
+    }
+    // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): HEIC → JPG, тяжёлые фото ужимаем (раньше — отказ модели «image exceeds 10 MB»).
+    const norm = [];
+    for (let i = 0; i < files.length; i++) {
+      try { norm.push(await normalizeUpload(files[i].buffer, Buffer.from(files[i].originalname, "latin1").toString("utf8"))); }
+      catch (e) { return res.status(400).json({ success: false, message: e.message }); }
     }
     const created = [];
     for (let i = 0; i < flat.length; i++) {
       const { app, f } = flat[i];
-      const name = Buffer.from(files[i].originalname, "latin1").toString("utf8");
-      let buf = files[i].buffer;
+      const name = norm[i].name;   // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): уже после HEIC → JPG и ужатия
+      let buf = norm[i].buf;
       let rangeNote = "";
       if (String(f.scope) === "part" && f.range) {
         if (/\.pdf$/i.test(name)) {
@@ -1872,7 +2047,7 @@ function mount(app, deps) {
       const noteBits = [];
       if (f.docType) noteBits.push("Тип документа: " + String(f.docType).slice(0, 100));
       const srcLang = String(f.srcLang || "ru").toLowerCase();
-      if (srcLang && srcLang !== "ru") noteBits.push("Язык оригинала: " + srcLang + " (переводить С этого языка)");
+      // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): язык оригинала уходит в задание переводчику (srcLangPhrase), в комментарий — не дублируем.
       if (rangeNote) noteBits.push(rangeNote);
       if (String(f.orient) === "landscape") noteBits.push("Страницы оригинала альбомные — помечай их class=\"page landscape\"");
       if (f.keepLayout) noteBits.push("Строго сохранить вёрстку и разбивку на страницы как в оригинале");
@@ -1882,6 +2057,7 @@ function mount(app, deps) {
           translit: String(app.translit || "").slice(0, 200),
           country: String(meta.country || "").slice(0, 100),
           targetLang: String(f.lang || "en").slice(0, 40),
+          srcLang: srcLang.slice(0, 40), // ПРАВКА АНДРЕЯ 10.12.2026 (аудит)
           note: noteBits.join(". ").slice(0, 1000),
         },
         meta: f.docType ? { docType: String(f.docType).slice(0, 100) } : undefined,
@@ -1906,17 +2082,22 @@ function mount(app, deps) {
     return res.json({ success: true, orderId: "grp-" + number, ids: created.map((o) => o.id) });
   }
 
-  app.post("/translate/api/order", requireTranslate, up.array("files", 40), (req, res) => {
+  app.post("/translate/api/order", requireTranslate, up.array("files", 40), async (req, res) => {
     try {
       if (!aiConfigured()) return res.status(400).json({ success: false, message: "ИИ не настроен: добавьте ANTHROPIC_API_KEY в .env на сервере и перезапустите" });
       if (req.body && req.body.meta) return void portalOrderIntake(req, res).catch((e) => { try { res.status(500).json({ success: false, message: e.message }); } catch (_) {} });
       const files = req.files || [];
       if (!files.length) return res.status(400).json({ success: false, message: "Прикрепите файл (PDF, DOCX или фото)" });
       const total = files.reduce((s, f) => s + f.size, 0);
-      if (total > MAX_TOTAL_SRC) return res.status(413).json({ success: false, message: "Слишком большие файлы (лимит 45 МБ на заказ)" });
+      if (total > MAX_TOTAL_SRC) return res.status(413).json({ success: false, message: "Слишком большие файлы (лимит 100 МБ на заказ)" });
       const named = files.map((f) => ({ f, name: Buffer.from(f.originalname, "latin1").toString("utf8") })); // multer отдаёт имя в latin1
       const bad = named.find((x) => !srcSupported(x.name));
-      if (bad) return res.status(400).json({ success: false, message: "Формат «" + bad.name + "» не поддерживается. Можно: PDF, DOCX, TXT, JPG/PNG/WEBP. Старый .doc пересохраните в PDF/DOCX." });
+      if (bad) return res.status(400).json({ success: false, message: "Формат «" + bad.name + "» не поддерживается. Можно: PDF, DOCX, TXT, JPG/PNG/WEBP/HEIC. Старый .doc пересохраните в PDF/DOCX." });
+      // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): HEIC → JPG, тяжёлые фото ужимаем
+      for (const x of named) {
+        try { const n = await normalizeUpload(x.f.buffer, x.name); x.f = Object.assign({}, x.f, { buffer: n.buf, mimetype: "" }); x.name = n.name; }
+        catch (e) { return res.status(400).json({ success: false, message: e.message }); }
+      }
       const docCount = named.filter((x) => !/\.(jpe?g|png|webp|gif)$/i.test(x.name)).length;
       if (docCount > 1 || (docCount === 1 && files.length > 1)) return res.status(400).json({ success: false, message: "Либо один документ (PDF/DOCX/TXT), либо несколько фото — не смешивайте" });
       const b = req.body || {};
@@ -2289,18 +2470,51 @@ function mount(app, deps) {
       const files = req.files || [];
       if (!files.length) return res.status(400).json({ success: false, message: "Нет файлов" });
 
-      let taken = 0;
-      files.forEach((f, i) => {
-        const o = list[i] || list[list.length - 1];   // файлов может быть меньше
+      // ПРАВКА АНДРЕЯ 10.12.2026 (аудит): раньше файлы переводчика клались к заказам группы по порядку (list[i]),
+      // ZIP не распаковывался — в 25 из 31 сравнения перевод человека сверялся НЕ с тем файлом,
+      // и правила учились на неверных парах. Теперь: ZIP распаковываем, пару ищем по имени файла,
+      // а что сопоставить не удалось — сохраняем без обучения (лучше не учиться, чем учиться не тому).
+      const cand = [];
+      for (const f of files) {
         const name = Buffer.from(f.originalname, "latin1").toString("utf8");
+        if (/\.zip$/i.test(name)) {
+          try {
+            const AdmZip = require("adm-zip");
+            new AdmZip(f.buffer).getEntries()
+              .filter((e) => !e.isDirectory && !/(^|\/)(__MACOSX|\.)/i.test(e.entryName))
+              .forEach((e) => { const nm = path.basename(e.entryName); if (srcSupported(nm)) cand.push({ name: nm, buf: e.getData() }); });
+          } catch (e) { console.warn("portal/human: не открыл ZIP «" + name + "»:", e.message); }
+        } else cand.push({ name, buf: f.buffer });
+      }
+      const words = (s) => normBase(s).split(" ").filter((w) => w.length > 1);
+      const score = (a, b) => { const A = words(a), B = new Set(words(b)); if (!A.length || !B.size) return 0; const hit = A.filter((w) => B.has(w)).length; return hit / Math.max(A.length, B.size); };
+      const srcNameOf = (o) => ((o.srcOriginal && o.srcOriginal[0]) || o.src[0] || {}).name || "";
+      const pairs = [];
+      cand.forEach((c, ci) => list.forEach((o, oi) => { const sc = score(c.name, srcNameOf(o)); if (sc >= (list.length === 1 ? 0.01 : 0.5)) pairs.push({ ci, oi, sc }); }));
+      pairs.sort((a, b) => b.sc - a.sc);
+      const usedC = new Set(), usedO = new Set(), match = [];
+      for (const p of pairs) { if (usedC.has(p.ci) || usedO.has(p.oi)) continue; usedC.add(p.ci); usedO.add(p.oi); match.push(p); }
+      // Один файл в группе и один файл от переводчика — пара очевидна и без имён.
+      if (!match.length && list.length === 1 && cand.length === 1) match.push({ ci: 0, oi: 0, sc: 0 });
+      let taken = 0;
+      match.forEach((m) => {
+        const o = list[m.oi], c = cand[m.ci];
         o.files = o.files || {};
-        o.files.human = saveFile(o.id, "human", f.buffer, name, f.mimetype);
-        o.humanName = name;
+        o.files.human = saveFile(o.id, "human", c.buf, c.name, "");
+        o.humanName = c.name;
         taken++;
-        if (o.status === "done") queueCompare(o); else o.pendingCompare = true;
+        if (o.status === "done") queueCompare(o, true);
+        else o.pendingCompare = "learn";
       });
+      // Несопоставленные — храним при первом заказе группы для истории, но не сравниваем и не учимся.
+      const unmatched = cand.filter((_, i) => !usedC.has(i) && !match.some((m) => m.ci === i));
+      if (unmatched.length) {
+        const o0 = list[0];
+        o0.humanUnmatched = (o0.humanUnmatched || []).concat(unmatched.map((c, k) => ({ name: c.name, file: saveFile(o0.id, "human-x" + Date.now() + "-" + k, c.buf, c.name, "") }))).slice(-20);
+        console.log("portal/human " + number + ": сопоставлено " + taken + ", без пары (не учимся) " + unmatched.length);
+      }
       save();
-      return res.json({ success: true, taken: taken, orders: list.length });
+      return res.json({ success: true, taken: taken, unmatched: unmatched.map((c) => c.name), orders: list.length });
     } catch (e) { return res.status(500).json({ success: false, message: e.message }); }
   });
 
@@ -2342,7 +2556,12 @@ function mount(app, deps) {
   // Отложенные сравнения (человек прислал раньше, чем ИИ доделал) — добираем.
   setInterval(() => {
     for (const o of store().orders) {
-      if (o.pendingCompare && o.status === "done" && o.compareStatus !== "processing") { o.pendingCompare = false; save(); queueCompare(o); }
+      if (o.pendingCompare && o.status === "done" && o.compareStatus !== "processing") {
+        const learn = o.pendingCompare === "learn";
+        o.pendingCompare = false;
+        save();
+        queueCompare(o, learn);
+      }
     }
   }, 15000);
 

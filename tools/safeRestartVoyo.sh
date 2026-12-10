@@ -13,7 +13,7 @@ const fs = require("fs"); const rd = (f) => { try { return JSON.parse(fs.readFil
 const arr = (o) => Array.isArray(o) ? o : (o && typeof o === "object" ? Object.values(o) : []);
 const why = [];
 const es = arr(rd(".esim/orders.json")).filter((x) => x && x.status === "fulfilling").length; if (es) why.push("eSIM в выдаче: " + es);
-const tr = arr(rd("/var/www/translate-engine/.translate/orders.json")).filter((x) => x && /^(queued|translating|checking|revising|processing)$/.test(x.status)).length; if (tr) why.push("переводы в работе: " + tr);
+const tr = ((rd("/var/www/translate-engine/.translate/orders.json") || {}).orders || []).filter((x) => x && (/^(new|queued|translating|checking|revising|processing)$/.test(x.status) || x.correctStatus === "processing")).length; if (tr) why.push("переводы в работе: " + tr); // 10.12.2026: файл — объект {orders: [...]}, раньше счётчик всегда был 0
 const rad = rd(".vscRadar.json"); if (rad && rad.ai && rad.ai.running) why.push("идёт поиск радара /vsc");
 console.log(why.join("; "));'
 }
