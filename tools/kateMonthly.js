@@ -47,12 +47,20 @@ const cur = rows.filter((r) => thu(r.w) === mon), prev = rows.filter((r) => thu(
 const f1 = (x) => x == null ? "—" : x.toFixed(1).replace(".", ","), f0 = (x) => x == null ? "—" : String(Math.round(x));
 const dm = (s) => s.slice(8, 10) + "." + s.slice(5, 7);
 const lowW = cur.filter((r) => r.h < 7).map((r) => dm(r.w));
+// По дням прошлого месяца: первое–последнее действие МСК и часы с действиями (Андрей 10.12: «такую инфу тоже включай»)
+const WD = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+const dayRows = Object.keys(act).filter((d) => d.slice(0, 7) === mon).sort().map((d) => { const hs = new Set(act[d].map(mskH)); const st = Math.min(...hs), en = Math.max(...hs) + 1; return { d, wd: WD[new Date(d + "T12:00:00Z").getUTCDay()], st, en, h: hs.size }; }).filter((r) => !((r.wd === "сб" || r.wd === "вс") && r.h < 3));
+const dAvgH = dayRows.length ? dayRows.reduce((x, r) => x + r.h, 0) / dayRows.length : null, dAvgSpan = dayRows.length ? dayRows.reduce((x, r) => x + (r.en - r.st), 0) / dayRows.length : null;
+const full = dayRows.filter((r) => r.st <= 10 && r.en >= 19).length;
+const dayHtml = dayRows.length ? `<p><b>По дням ${mon.slice(5)}.${mon.slice(0, 4)}:</b> в среднем ${f1(dAvgH)} ч с действиями и ${f1(dAvgSpan)} ч от первого до последнего действия; окно 10–19 МСК закрыто в ${full} из ${dayRows.length} рабочих дней.</p>` +
+  `<table cellpadding="3" style="border-collapse:collapse;font-size:12px"><tr style="background:#eef2f7"><th align="left">День</th><th>С–до МСК</th><th>Часов с действиями</th></tr>` +
+  dayRows.map((r) => `<tr><td>${dm(r.d)} ${r.wd}</td><td align="center">${r.st}–${r.en}</td><td align="center"${r.h < 7 ? ' style="color:#b0263a"' : ""}>${r.h}</td></tr>`).join("") + `</table>` : "";
 const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#222;max-width:680px">` +
   `<p><b>Катя: загрузка за ${mon.slice(5)}.${mon.slice(0, 4)} — в среднем ${f1(avg(cur, "h"))} ч с действиями в день (раньше ${f1(avg(prev, "h"))}), сообщений ${f0(avg(cur, "msg"))} в неделю (раньше ${f0(avg(prev, "msg"))}), выкладок ${f0(avg(cur, "dep"))} в неделю (раньше ${f0(avg(prev, "dep"))}).</b>` +
   (lowW.length ? ` Недели меньше 7 часов в день: ${lowW.join(", ")}.` : " Все недели месяца — 7+ часов в день.") + `</p>` +
   `<table cellpadding="4" style="border-collapse:collapse;font-size:13px"><tr style="background:#eef2f7"><th align="left">Неделя</th><th>Дней</th><th>Часов в день</th><th>Обычно с–до МСК</th><th>Сообщений</th><th>Выкладок кода</th><th>amo вручную</th></tr>` +
   rows.map((r) => `<tr${thu(r.w) === mon ? ' style="font-weight:bold"' : ""}><td>${dm(r.w)}${r.w === "2026-10-19" ? " ✈" : ""}</td><td align="center">${r.days}</td><td align="center"${r.h && r.h < 7 ? ' style="color:#b0263a"' : ""}>${f1(r.h)}</td><td align="center">${r.from == null ? "—" : r.from + "–" + r.to}</td><td align="center">${f0(r.msg)}</td><td align="center">${r.dep}</td><td align="center">${r.amo}</td></tr>`).join("") +
-  `</table><p style="color:#777;font-size:12px">Видны только её чат, ручные действия в amo и выкладки кода — звонки, мессенджеры и таблицы не видны. Чат с 14.10, до него часы занижены. ✈ — неделя отъезда на Бали. «Раньше» — среднее с 26.10 до прошлого месяца.</p></div>`;
+  `</table>` + dayHtml + `<p style="color:#777;font-size:12px">Видны только её чат, ручные действия в amo и выкладки кода — звонки, мессенджеры и таблицы не видны. Чат с 14.10, до него часы занижены. ✈ — неделя отъезда на Бали. «Раньше» — среднее с 26.10 до прошлого месяца.</p></div>`;
 if (DRY) { console.log(html.replace(/<tr/g, "\n<tr").replace(/<[^>]+>/g, " ").replace(/[ \t]+/g, " ")); process.exit(0); }
 fs.writeFileSync("/root/look/mail-kate-monthly.html", html);
 const r = cp.spawnSync("/usr/bin/node", ["/root/look/sendlater.js", "/root/look/mail-kate-monthly.html", "director@visa-sc.ru", "Катя: загрузка за " + mon.slice(5) + "." + mon.slice(0, 4)], { cwd: "/root/look", encoding: "utf8", timeout: 120000 });
