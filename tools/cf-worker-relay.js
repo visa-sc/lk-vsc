@@ -1,38 +1,75 @@
-// ⚠️ НЕ ИСПОЛЬЗУЕТСЯ: домены workers.dev и pages.dev заблокированы в РФ на
-// уровне TLS — прод-сервер до воркера не достучится (проверено 08.08.2026).
-// Рабочий вариант — tools/deno-relay.ts (deno.dev с прода открывается).
-// Файл оставлен на случай, если появится свой домен в зоне Cloudflare.
+// Cloudflare Worker — замена двух ретрансляторов Deno Deploy (Deno закрывается в апреле 2027).
+// Один воркер, два канала, канал определяется секретом в начале пути:
+//   /<SECRET_AI>/...  → https://api.anthropic.com/...   (ANTHROPIC_BASE_URL в .env прода)
+//   /<SECRET_TG>/...  → https://api.telegram.org/bot<X-Bot-Token>/...   (ESIM_TG_RELAY)
+//   /<SECRET_TG>/hook/<секрет бота> → вебхук Телеграма пересылается на https://voyovoyo.ru/tg/esim/<секрет бота>
+// Секреты те же, что в tools/deno-relay.ts и tools/deno-relay-telegram.ts, поэтому при переезде
+// в .env меняется только домен.
 //
-// Cloudflare Worker — ретранслятор к Anthropic API (для /translate).
-// Зачем: Anthropic не обслуживает российские IP, а купленные прокси рвут
-// запросы тяжелее ~32 КБ (проверено на двух IP proxy-seller). Воркер живёт в
-// сети Cloudflare (не в РФ), бесплатный тариф, лимитов по размеру нам хватает.
+// Адрес: свой домен relay.govoyo.ru (зона govoyo.ru в Cloudflare с 10.12.2026). Домены
+// *.workers.dev и *.pages.dev с прода не открываются (блокировка в РФ на уровне TLS,
+// проверено 08.08 и 10.12.2026), свой домен в Cloudflare — открывается.
 //
-// Как поставить (делает Андрей, ~5 минут, без карты):
-//   1. dash.cloudflare.com → регистрация/вход.
-//   2. Слева «Compute (Workers)» → «Create» → «Start with Hello World» → Deploy.
-//   3. Открыть воркер → «Edit code» → вставить ЭТОТ файл целиком → Deploy.
-//   4. Скопировать адрес воркера (вида https://<имя>.<аккаунт>.workers.dev) и
-//      прислать Клоду — он пропишет ANTHROPIC_BASE_URL на прод-сервере.
-//
-// Секрет в пути: без него воркер отвечает 403, чтобы чужие не гоняли через него
-// трафик за наш счёт. Секрет одноразовый, сгенерирован для VOYO.
+// Почему не Deno-код как есть: в воркере нет Deno.serve, и тело запроса можно пересылать
+// потоком. Длительность ответа у Workers не ограничена, пока клиент на связи (переводы идут
+// стримом минутами). Ключ Anthropic и токен бота воркер не хранит и не логирует.
 
-const SECRET = "79d29c797f51f0f871a5c852e42a8151";
-const UPSTREAM = "https://api.anthropic.com";
+const SECRET_AI = "79d29c797f51f0f871a5c852e42a8151";
+const SECRET_TG = "b7f1c0a94e2d4a6f8c3b5e7d9a1f2c48";
+const HOOK_TARGET = "https://voyovoyo.ru/tg/esim/";
+
+function cleanHeaders(h, drop) {
+  const out = new Headers(h);
+  for (const k of ["host", "content-length", "cf-connecting-ip", "cf-ipcountry", "cf-ray", "cf-visitor", "x-forwarded-for", "x-forwarded-proto", "x-real-ip", ...(drop || [])]) out.delete(k);
+  return out;
+}
+
+async function pass(target, req, drop) {
+  const hasBody = !(req.method === "GET" || req.method === "HEAD");
+  const upstream = await fetch(target, {
+    method: req.method,
+    headers: cleanHeaders(req.headers, drop),
+    body: hasBody ? req.body : undefined,
+    redirect: "manual",
+  });
+  const outHeaders = new Headers(upstream.headers);
+  outHeaders.delete("content-encoding");
+  outHeaders.delete("content-length");
+  return new Response(upstream.body, { status: upstream.status, headers: outHeaders });
+}
 
 export default {
-  async fetch(request) {
-    const url = new URL(request.url);
-    const prefix = "/" + SECRET;
-    if (!url.pathname.startsWith(prefix + "/")) {
-      return new Response("forbidden", { status: 403 });
+  async fetch(req) {
+    const url = new URL(req.url);
+    const p = url.pathname;
+    if (p === "/" || p === "") return new Response("ok");
+
+    if (p.startsWith("/" + SECRET_AI + "/")) {
+      return pass("https://api.anthropic.com" + p.slice(SECRET_AI.length + 1) + url.search, req);
     }
-    const target = UPSTREAM + url.pathname.slice(prefix.length) + url.search;
-    // Прокидываем метод, заголовки и тело как есть — ключ Anthropic шлёт наш
-    // сервер, воркер его не хранит и не логирует.
-    const upstreamReq = new Request(target, request);
-    upstreamReq.headers.delete("host");
-    return fetch(upstreamReq);
+
+    if (p.startsWith("/" + SECRET_TG + "/")) {
+      const rest = p.slice(SECRET_TG.length + 2);
+      if (rest === "hook" || rest.startsWith("hook/")) {
+        if (req.method !== "POST") return new Response("method", { status: 405 });
+        const botSecret = rest.slice(5).replace(/[^A-Za-z0-9_-]/g, "");
+        if (!botSecret) return new Response("no secret", { status: 400 });
+        const headers = new Headers({ "Content-Type": "application/json" });
+        const tgSecret = req.headers.get("x-telegram-bot-api-secret-token");
+        if (tgSecret) headers.set("X-Telegram-Bot-Api-Secret-Token", tgSecret);
+        try {
+          const r = await fetch(HOOK_TARGET + botSecret, { method: "POST", headers, body: await req.text() });
+          return new Response("ok", { status: r.ok ? 200 : 500 });
+        } catch (_e) {
+          return new Response("upstream down", { status: 500 });
+        }
+      }
+      const token = req.headers.get("x-bot-token") || "";
+      if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) return new Response("no token", { status: 400 });
+      const method = rest.replace(/[^A-Za-z0-9_]/g, "");
+      return pass("https://api.telegram.org/bot" + token + "/" + method + url.search, req, ["x-bot-token"]);
+    }
+
+    return new Response("forbidden", { status: 403 });
   },
 };

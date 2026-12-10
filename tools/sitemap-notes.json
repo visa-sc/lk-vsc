@@ -823,8 +823,14 @@
     {
       "name": "Anthropic (Claude)",
       "kind": "ИИ",
-      "where": "через ретранслятор на Deno",
+      "where": "через ретранслятор Cloudflare relay.govoyo.ru (Deno — запасной до апреля 2027)",
       "note": "Переводы, сканер, чат. Прямой доступ из России закрыт, поэтому запросы идут через ретранслятор. Баланс под сторожем."
+    },
+    {
+      "name": "Cloudflare Workers",
+      "kind": "Ретранслятор",
+      "where": "воркер hidden-credit-4829, домен relay.govoyo.ru (аккаунт Google Андрея)",
+      "note": "С 10.12.2026 замена Deno Deploy: каналы к Claude API и Telegram (бот eSIM, вебхук). Код tools/cf-worker-relay.js. *.workers.dev с прода закрыт, поэтому свой домен."
     },
     {
       "name": "sms.ru",
