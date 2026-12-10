@@ -5372,7 +5372,8 @@ function mount(app, opts) {
   const MUTE_VID = listEnv("ESIM_SUPPORT_MUTE_VID", "vehkqn40jw38ofj");
   const digits = (p) => String(p || "").replace(/\D/g, "");
   function isTestOrder(o) {
-    return String(o.promoCode || "").toUpperCase() === "OWNER" || (o.promoCode && isTestCode(o.promoCode)) ||
+    // 10.12.2026: код владельца переименован OWNER → OWNER989; старые заказы с OWNER тоже служебные
+    return ["OWNER", "OWNER989"].indexOf(String(o.promoCode || "").toUpperCase()) >= 0 || (o.promoCode && isTestCode(o.promoCode)) ||
       TEST_EMAILS.indexOf(normEmail(o.email)) >= 0 ||
       (o.phone && TEST_PHONES.indexOf(digits(o.phone)) >= 0) ||
       (o.tgChatId && TEST_TG.indexOf(String(o.tgChatId)) >= 0) ||
@@ -6176,7 +6177,7 @@ function mount(app, opts) {
       });
       // Служебные коды (OWNER — покупки Андрея по себестоимости) в панели не
       // светим вовсе: к ней есть доступ не только у него.
-      const HIDDEN = String(process.env.ESIM_PANEL_HIDE_PROMOS || "OWNER").split(",").map((x) => x.trim().toUpperCase());
+      const HIDDEN = String(process.env.ESIM_PANEL_HIDE_PROMOS || "OWNER,OWNER989").split(",").map((x) => x.trim().toUpperCase());
       const promoList = Object.keys(promos).filter((code) => HIDDEN.indexOf(code.toUpperCase()) < 0)
         .map((code) => Object.assign({ code }, promos[code], { revenue: promoRevenue[code] || 0, usesPaid: promoUses[code] || 0 }));
 
