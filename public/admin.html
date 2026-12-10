@@ -3045,6 +3045,45 @@
       }
       // Знаковый столбчатый: ПОЛОЖИТЕЛЬНЫЕ вверх, ОТРИЦАТЕЛЬНЫЕ вниз в красную зону от нулевой
       // линии (для Прибыли/Рентабельности — по просьбе Андрея). Если всё ≥ 0 — обычный vscBarChart.
+      let _vscProfitPast = null;
+      function vscProfitLongChart(gran) {
+        const holder = document.createElement("div");
+        const MS = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
+        const MF = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+        const draw = function (past) {
+          const byY = {};
+          Object.keys(past || {}).forEach(function (y) { byY[y] = (past[y] || []).slice(0, 12); });
+          ((vscData && vscData.months) || []).forEach(function (mm) {
+            const y = vscYearOfName(mm.name); const mi = MF.indexOf(String(mm.name).replace(/\s*20\d\d/, "").trim());
+            if (!y || mi < 0 || (past && past[y])) return;
+            const v = vscProfitOf(mm); if (v == null || isNaN(v)) return;
+            (byY[y] = byY[y] || new Array(12).fill(null))[mi] = v;
+          });
+          const years = Object.keys(byY).sort();
+          let series, label;
+          if (gran === "year") {
+            label = "Прибыль по годам, ₽";
+            series = years.map(function (y) {
+              const vs = byY[y].filter(function (v) { return v != null; });
+              return { x: y + (vs.length < 12 ? " · " + vs.length + " мес" : ""), range: y + " год, месяцев с данными: " + vs.length, k: { profit: vs.length ? vs.reduce(function (a, b) { return a + b; }, 0) : null } };
+            });
+          } else {
+            label = "Прибыль по месяцам с 2023 года, ₽";
+            series = [];
+            years.forEach(function (y) {
+              let last = 11; while (last >= 0 && byY[y][last] == null) last--;
+              for (let i = 0; i <= last; i++) series.push({ x: MS[i] + " ’" + y.slice(2), range: MF[i] + " " + y, sep: i === 0 ? y : null, k: { profit: byY[y][i] } });
+            });
+          }
+          holder.innerHTML = "";
+          holder.appendChild(vscSignedBarChart({ key: "profit", label: label, fmt: "money", good: 1 }, series));
+        };
+        if (_vscProfitPast) draw(_vscProfitPast);
+        else { holder.innerHTML = '<div class="vsc-chart"><div class="loading-state">Загружаем прибыль…</div></div>';
+          apiFetch("/admin/api/vsc/profit-past").then(function (j) { _vscProfitPast = (j && j.years) || {}; draw(_vscProfitPast); })
+            .catch(function () { draw({}); }); }
+        return holder;
+      }
       function vscSignedBarChart(kpi, series) {
         const vals = series.map((s) => (s.k && s.k[kpi.key] != null && !isNaN(s.k[kpi.key])) ? s.k[kpi.key] : null);
         const present = vals.filter((v) => v != null);
@@ -3069,6 +3108,9 @@
           const col = document.createElement("div"); col.className = "vsc-bar-col"; col.title = s.range || "";
           const area = document.createElement("div"); area.style.cssText = "position:relative;width:100%;height:" + H + "px;";
           const zero = document.createElement("div"); zero.style.cssText = "position:absolute;left:0;right:0;top:" + posZone + "px;height:1px;background:rgba(20,32,64,.15);"; area.appendChild(zero);
+          // s.sep — начало нового года на длинном ряду: черта слева и подпись года сверху (10.12.2026)
+          if (s.sep) { col.style.borderLeft = "1px dashed #c3c9d6"; col.style.marginLeft = "10px";
+            const yl = document.createElement("div"); yl.style.cssText = "position:absolute;left:4px;top:-2px;font-size:11px;font-weight:700;color:#5b6475;"; yl.textContent = s.sep; area.appendChild(yl); }
           if (v != null) {
             if (v >= 0) {
               const bh = Math.max(2, Math.round(v / (maxPos || 1) * posBarMax));
@@ -4116,6 +4158,9 @@
         const chartsH = document.createElement("div"); chartsH.className = "ref-sec-h";
         chartsH.textContent = "Динамика — " + ({ year: "по месяцам", month: "по месяцам", week: "по неделям", day: "по дням (последние 90)" })[vscGran];
         vscContent.appendChild(chartsH);
+        // Прибыль первым графиком (Андрей 10.12.2026): «Год» — по годам с 2023, «Месяц» — все месяцы с 2023,
+        // годы разделены чертой. 2023–2025 — его таблица (/vsc/profit-past, только админ), 2026+ — прибыль дашборда.
+        if ((vscGran === "month" || vscGran === "year") && !vscHideProfit()) vscContent.appendChild(vscProfitLongChart(vscGran));
         if (!series.length) { const e = document.createElement("div"); e.className = "vsc-empty"; e.textContent = "Нет данных за выбранный месяц."; vscContent.appendChild(e); }
         // «Неделя»/«День» — компактные ЛИНЕЙНЫЕ графики (весь ряд на экране, тултип по
         // наведению/пальцу); «Месяц»/«Год» — столбцы, как раньше. Данные series те же.
@@ -4139,7 +4184,6 @@
         // Скрываем для руководителя с ограничением hideProfit (напр. Андрей Петров).
         if ((vscGran === "month" || vscGran === "year") && !vscHideProfit()) {
           const profSeries = vscChartMonths().map((mm) => ({ x: vscShortMonth(mm.name), k: { profit: vscProfitOf(mm), rent: vscRentPct(mm) } }));
-          vscContent.appendChild(vscSignedBarChart({ key: "profit", label: "Прибыль по месяцам, ₽", fmt: "money", good: 1 }, profSeries));
           vscContent.appendChild(vscSignedBarChart({ key: "rent", label: "Рентабельность (прибыль / выручка), %", fmt: "pct", good: 1 }, profSeries));
         }
       }
@@ -6549,7 +6593,7 @@
         h.appendChild(vscInfo("<b>Как считаем</b><br>По вашей модели: выручка города минус ФОТ отдела ОРК Санкт-Петербург, взносы (25% от ФОТ), налог (3% от выручки), реклама СПб, аренда 70 000, курьеры 30 000, эквайринг (2,1% от выручки), возвраты СПб, прочее 25 000, аренда бэк-офиса 30 000 и доли общих отделов — ОП 100 000, ОО 75 000, управление 50 000, маркетинг 30 000, первая линия 30 000."
           + "<br><br><b>Откуда цифры</b><br>Выручка — ночной съём amoCRM по городам. ФОТ — зарплатная таблица, отдел «ОРК Санкт-Петербург». Реклама — KPI-лист, колонка «Рекламные расходы СПБ» (Grand total). Возвраты — отчёт по возвратам, колонка «Услуги» по строкам филиала СПб. Остальные статьи — фиксированные суммы вашей модели."
           + "<br><br><b>Постоянные расходы месяца</b><br>Аренда 70 000, курьеры 30 000, прочее 25 000, бэк-офис 30 000, ФОТ общих отделов 285 000 — всего 440 000 ₽."
-          + "<br><br>Месяц появляется с 4-го числа следующего, когда данные донесены."));
+          + "<br><br>Месяц появляется, как только у Кати начислены зарплаты этого месяца, и пересчитывается при её правках. Пока зарплаты не закрыты — месяц помечен «предварительно» (обычно в ФОТ ещё нет бонусов). С 1-го числа через месяц (в декабре — октябрь, в январе — ноябрь) месяц замораживается."));
         wrap.appendChild(h);
         const box = document.createElement("div"); box.className = "vsc-chart";
         box.innerHTML = '<div class="loading-state">Считаем…</div>';
@@ -6570,8 +6614,14 @@
           // Прошлые годы (с 2027) — карточкой «ГГГГ год» со средней прибылью месяца, клик разворачивает.
           const spbF = vscFoldMonths(names.map(function (n) { return { name: n, total: { profit: ms[n].profit } }; }), ["total"]);
           box.appendChild(vscDivergingBars("Прибыль СПб по месяцам", spbF.map(function (m) {
-            return { x: m.isYear ? m.name : (/’/.test(m.name) ? m.name.slice(0, 3) + " " + m.name.slice(m.name.indexOf("’")) : m.name.replace(/\s*20\d\d/, "").slice(0, 3)), v: m.total.profit };
+            const dr = !m.isYear && ms[m.name] && ms[m.name].fotDraft;
+            return { x: (m.isYear ? m.name : (/’/.test(m.name) ? m.name.slice(0, 3) + " " + m.name.slice(m.name.indexOf("’")) : m.name.replace(/\s*20\d\d/, "").slice(0, 3))) + (dr ? "*" : ""), v: m.total.profit };
           }), "money", false, yrNum ? { year: { x: yrNum + " год", v: yrSum, title: yrNum + " год · сумма прибыли Питера за все закрытые месяцы" } } : null));
+          // 10.12.2026: месяц с незакрытыми зарплатами — пометка под графиком
+          const drafts = names.filter(function (n) { return ms[n].fotDraft; });
+          if (drafts.length) { const dn = document.createElement("div"); dn.style.cssText = "font-size:12px;color:#9096a3;margin:4px 0 0 4px;";
+            dn.textContent = "* " + drafts.map(function (n) { return n.replace(/\s*20\d\d/, "") + " — предварительно: зарплаты у Кати ещё не закрыты, в ФОТ отдела пока " + money(ms[n].fot) + " (обычно ещё без бонусов)"; }).join("; ");
+            box.appendChild(dn); }
           const TD = 'style="padding:6px 8px;border-bottom:1px solid #eef0f4;text-align:right;white-space:nowrap;"';
           const TH = 'style="padding:6px 8px;border-bottom:2px solid #e3e6ee;text-align:right;white-space:nowrap;font-weight:700;color:#33415a;font-size:12px;"';
           let html = '<div style="overflow-x:auto;margin-top:14px;"><table style="width:100%;min-width:1180px;border-collapse:collapse;font-size:12.5px;">'
@@ -6718,6 +6768,8 @@
           let out = MARK[state === true ? "ok" : (state === false ? "bad" : state)] || MARK.ok;
           out += '<span style="margin-left:8px;white-space:nowrap;">Номера (все): ' + num(found, unique) + "</span>";
           (forms || []).forEach(function (f) {
+            // Сайты на Flexbe закрыты после переезда (20.10.2026): пустые строки 0/0 не показываем (10.12.2026)
+            if (/flexbe/i.test(String(CITY[f.id] || f.label || "")) && !f.leads && !f.found) return;
             const city = CITY[f.id] || escapeHtml(f.label || "");
             out += '<span style="margin-left:14px;white-space:nowrap;">Заявки ' + city + ": " + num(f.found || 0, f.leads || 0) + "</span>";
           });
@@ -6886,7 +6938,7 @@
         const stateOf = function (d) { return d.errors ? "bad" : ((d.invalid || d.noCall) ? "warn" : "ok"); };
         function formsLine(d) {
           let out = MARK[stateOf(d)];
-          out += '<span style="margin-left:8px;white-space:nowrap;">Отправок: <b>' + d.submits + "</b></span>";
+          out += '<span style="margin-left:8px;white-space:nowrap;">Отправок: <b>' + d.submits + "</b>" + (d.robots ? '<span style="color:#9096a3;" title="Посетитель с 3+ отправками за день без единой заявки (ночной обход рекламных страниц и т. п.) — в отправки не считается"> + роботы ' + d.robots + "</span>" : "") + "</span>";
           out += '<span style="margin-left:14px;white-space:nowrap;">Заявок сохранено: <b>' + d.leads + "</b></span>";
           out += '<span style="margin-left:14px;white-space:nowrap;">Ошибки в полях: ' + num(d.invalid, "#8a6d0b") + "</span>";
           out += '<span style="margin-left:14px;white-space:nowrap;">Сбои отправки: ' + num(d.errors, "#a12b3c") + "</span>";

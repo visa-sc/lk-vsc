@@ -8734,10 +8734,17 @@ async function vscSpbPnl() {
     // заморозился с ФОТ 20 128 ₽ из недозаполненного Google-листа — так больше не будет:
     // пока месяц не закрыт, ФОТ пустой и снимок ждёт.
     rec.fot = (zm && zm.fotTotal != null && zm.depts && zm.depts.orkSpb) ? Math.round(zm.depts.orkSpb.accrued || 0) : null;
-    // Закрытый месяц: выручка и ФОТ берутся зафиксированными, живой пересчёт их не двигает.
     const mIdx = MONF.indexOf(name.replace(/\s*20\d\d/, ""));
     const nameY = +((/(20\d\d)/.exec(name) || [])[1] || 2026);
-    const closed = mIdx >= 0 && nowMsk.getTime() >= Date.UTC(nameY, mIdx + 1, 4);
+    // 10.12.2026 (Андрей): зарплаты нового месяца берём сразу из черновика Кати, не дожидаясь закрытия, и
+    // пересчитываем при её правках. Пока месяц у неё не закрыт — пометка fotDraft («предварительно»).
+    rec.fotDraft = false;
+    if (rec.fot == null && mIdx >= 0) {
+      try { const dr = await zarplata.kateOpenDept(nameY + "-" + String(mIdx + 1).padStart(2, "0"), "orkSpb"); if (dr) { rec.fot = dr.accrued; rec.fotDraft = true; rec.fotDraftAt = dr.at; } } catch (_) {}
+    }
+    // Заморозка как во всех разделах /vsc: месяц N фиксируется с 1-го числа месяца N+2 (в декабре — октябрь,
+    // в январе — ноябрь), и только если зарплаты месяца у Кати закрыты (черновик не замораживаем).
+    const closed = mIdx >= 0 && nowMsk.getTime() >= Date.UTC(nameY, mIdx + 2, 1) && !rec.fotDraft;
     if (SPB_REV_SEED[name] != null) rec.revenue = SPB_REV_SEED[name];
     if (SPB_FOT_SEED[name] != null) rec.fot = Math.round(SPB_FOT_SEED[name]);
     if (SPB_AD_SEED[name] != null) rec.ad = Math.round(SPB_AD_SEED[name]);
@@ -9332,6 +9339,16 @@ app.get("/admin/api/vsc/profit-history", requireAdmin, (req, res) => {
   res.json({ success: true, data: Object.assign({}, _profHist, { months: months, historyTo: lastYm, manualMonths: added.sort() }) });
 });
 // ═══ КОНЕЦ БЛОКА «Прибыль за всё время» ══════════════════════════════════════
+// Прибыль компании 2023–2025 по месяцам — таблица Андрея (прислал скриншотом 10.12.2026), для графиков
+// «Прибыль по годам» (вкладка «Год») и «Прибыль по месяцам» с прошлыми годами (вкладка «Месяц»).
+// 2026 и дальше страница берёт из обычной прибыли дашборда. Только админ: прибыль руководителям не отдаём.
+const VSC_PROFIT_PAST = {
+  2023: [1239957.67, 1019909.61, 3382471.37, 2665444.27, 3440485.19, 1864239.64, 2914603.72, 4050887.72, 4538909.02, 1586414.63, 3512650.59, 19067.10],
+  2024: [3410732.48, 6274906.26, 7079466.60, 6137885.57, 8304567.75, 1250403.67, 4383376.47, -3658478.09, 1633525.23, -2253471.80, -1852830.90, -4614654.71],
+  2025: [3608809.10, 7081360.64, 6532128.62, 3368185.76, 3551379.22, -1333107.38, -4022393.48, 1729587.41, -881540.51, -3202112.67, 621093.63, -1519500.92]
+};
+app.get("/admin/api/vsc/profit-past", requireAdmin, (req, res) => res.json({ success: true, years: VSC_PROFIT_PAST }));
+
 app.get("/admin/api/vsc/dealcycle", requireVscDashboard, (req, res) => {
   const d = loadDealCycle();
   const dc = dealCycleMonths(d) || {};
@@ -9871,7 +9888,7 @@ app.get("/admin/api/vsc/spb-forms", requireVscRecon, (req, res) => {
         const m = msk(e.at); const d = m.slice(0, 10);
         if (d < since) continue;
         const o = day(d);
-        if (e.type === "form_submit") o.submits++;
+        if (e.type === "form_submit") { o.submits++; if (e.vid) { o._sv = o._sv || {}; o._sv[e.vid] = (o._sv[e.vid] || 0) + 1; } }
         else {
           if (e.type === "form_invalid") o.invalid++; else o.errors++;
           o.items.push({ time: m.slice(11, 16), page: String(e.page || "/").slice(0, 120), kind: e.type === "form_error" ? "сбой отправки" : "ошибка в поле", reason: String(e.value || "").slice(0, 200) });
@@ -9892,11 +9909,18 @@ app.get("/admin/api/vsc/spb-forms", requireVscRecon, (req, res) => {
     for (const l of JSON.parse(fs.readFileSync(LEADS, "utf8"))) {
       if (!HOST_RE.test(l.host || "")) continue;
       const d = msk(l.at).slice(0, 10);
-      if (d >= since) day(d).leads++;
+      if (d >= since) { const o = day(d); o.leads++; if (l.vid) { o._lv = o._lv || {}; o._lv[l.vid] = 1; } }
     }
   } catch (e) { return res.json({ success: false, message: e.message }); }
   const list = Object.values(days).sort((a, b) => (a.day < b.day ? 1 : -1));
-  list.forEach((o) => o.items.sort((a, b) => (a.time < b.time ? 1 : -1)));
+  // Роботы (10.12.2026): каждую ночь 03:33–04:03 МСК один «посетитель» отправляет формы на всех рекламных
+  // посадочных (Питер ~59, Москва ~106, Екб 4 за ночь), 08.12 в Москве — 11 511 отправок от одного. Заявок от
+  // них нет. Посетитель с 3+ отправками за день и без единой сохранённой заявки — робот: в «Отправок» не идёт.
+  list.forEach((o) => {
+    let rb = 0; for (const v of Object.keys(o._sv || {})) if (o._sv[v] >= 3 && !(o._lv && o._lv[v])) rb += o._sv[v];
+    o.robots = rb; o.submits -= rb; delete o._sv; delete o._lv;
+    o.items.sort((a, b) => (a.time < b.time ? 1 : -1));
+  });
   res.json({ success: true, start, days: list });
 });
 app.get("/admin/api/vsc/buyouts", requireAdmin, (req, res) => res.json({ success: true, data: loadBuyouts(), manualOk: BUYOUTS_MANUAL_OK, running: _buyoutsRunning, configured: !!TBANK_TOKEN }));

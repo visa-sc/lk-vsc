@@ -494,4 +494,40 @@ function getZarplata(force) {
 // последний разбор таблицы с диска + её закрытые месяцы, как отдаёт /vsc.
 function getZarplataSnapshot() { return merged(loadDisk()); }
 
-module.exports = { getZarplata, getZarplataSnapshot, getPeople, kateManagerPay, DEPT_TITLES };
+// Черновик НЕзакрытого месяца у Кати (months/ГГГГ-ММ.json) — начисления отдела. Для прибыли СПб
+// (Андрей 10.12.2026: «считать сразу, как появляются зарплаты нового месяца, и пересчитывать при правках»).
+// Поле accrued в сохранённом файле открытого месяца устаревшее (часто только оклад), поэтому месяц
+// считается ЕЁ ЖЕ кодом (calcMonth) в отдельном процессе tools/kateZpCalc.js под kateadmin, с заглушёнными
+// записями на диск. Пересчёт — при изменении её файла месяца или раз в 30 минут; ответ — из памяти.
+const _openCache = {};
+function kateOpenDept(ym, deptKey) {
+  const f = path.join(KATE_ZP_DIR, "months", ym + ".json");
+  let mt = 0; try { mt = fs.statSync(f).mtimeMs; } catch (_) { return Promise.resolve(null); }
+  if (fs.existsSync(path.join(KATE_ZP_DIR, "closed", ym + ".json"))) return Promise.resolve(null);
+  const c = _openCache[ym];
+  const pick = (rows) => {
+    if (!rows) return null; let sum = 0, n = 0;
+    for (const r of rows) {
+      const name = String(r.name || "").trim(); if (!name || STAFF_EXCLUDE.test(name)) continue;
+      const group = String(r.dept || "").trim(); let dept = "none";
+      const gHit = DEPT_BY_GROUP.find((x) => x[0].test(group));
+      if (gHit) dept = gHit[1]; else { const nHit = DEPT_BY_NAME.find((x) => x[0].test(name)); if (nHit) dept = nHit[1]; }
+      if (dept === deptKey) { sum += Number(r.accrued) || 0; n++; }
+    }
+    return n ? { accrued: Math.round(sum), people: n, at: c ? c.at : Date.now() } : null;
+  };
+  if (c && c.rows && c.mt === mt && Date.now() - c.at < 30 * 60 * 1000) return Promise.resolve(pick(c.rows));
+  if (c && c.pending) return c.pending.then(() => pick((_openCache[ym] || {}).rows));
+  const pending = new Promise((resolve) => {
+    require("child_process").execFile("/usr/sbin/runuser", ["-u", "kateadmin", "--", process.execPath, path.join(__dirname, "tools", "kateZpCalc.js"), ym],
+      { timeout: 45000, maxBuffer: 4 * 1024 * 1024, env: { PATH: "/usr/bin:/bin" } }, (err, out) => {
+        let rows = null; try { const j = JSON.parse(out || "{}"); if (Array.isArray(j.rows) && j.status !== "closed") rows = j.rows; } catch (_) {}
+        if (err && !rows) console.error("kateOpenDept", ym, err.message);
+        _openCache[ym] = rows ? { rows, mt, at: Date.now() } : (c && c.rows ? Object.assign(c, { pending: null }) : { rows: null, mt, at: Date.now() });
+        resolve();
+      });
+  });
+  _openCache[ym] = Object.assign(c || {}, { pending });
+  return pending.then(() => pick((_openCache[ym] || {}).rows));
+}
+module.exports = { getZarplata, getZarplataSnapshot, getPeople, kateManagerPay, kateOpenDept, DEPT_TITLES };
