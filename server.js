@@ -9463,13 +9463,16 @@ async function runFirstTouch(trigger) {
     // 1) Лиды окна: id → { t0, ym }
     const leads = {};
     for (let page = 1; page < 500; page++) {
-      const data = await amoGet(`${baseUrl}/api/v4/leads`, { limit: 250, page, "filter[created_at][from]": String(from) });
+      // with=contacts — контакты сделки в том же ответе (запросов столько же): нужны, чтобы засчитать
+      // исходящий звонок, записанный в контакт, а не в сделку (аудит 10.12.2026: 429 из 2 597 лидов ноября).
+      const data = await amoGet(`${baseUrl}/api/v4/leads`, { limit: 250, page, with: "contacts", "filter[created_at][from]": String(from) });
       const list = (data && data._embedded && data._embedded.leads) || [];
       if (!list.length) break;
       for (const l of list) {
         const d = new Date(l.created_at * 1000 + 3 * 3600 * 1000);
         if (d.getUTCFullYear() !== FTOUCH_YEAR) continue;
-        leads[l.id] = { t0: l.created_at, m: d.getUTCMonth(), resp: l.responsible_user_id || 0, inT: null, inDur: null, out: null };
+        const cids = ((l._embedded && l._embedded.contacts) || []).map((c) => c.id).filter(Boolean);
+        leads[l.id] = { t0: l.created_at, m: d.getUTCMonth(), resp: l.responsible_user_id || 0, inT: null, inDur: null, out: null, cids };
       }
       if (list.length < 250) break;
     }
@@ -9508,6 +9511,7 @@ async function runFirstTouch(trigger) {
       if (list.length < 250) break;
       if (page % 100 === 0) console.log("VSC FTOUCH: notes страница " + page + "…");
     }
+    const contactOut = {};
     // 2б) Звонки по КОНТАКТАМ: первая линия принимает вызовы по клиентам, у которых
     // сделки ещё нет, и такие ноты лежат на контакте. Для первого касания они не
     // нужны, а для статистики звонков это основная масса.
@@ -9516,11 +9520,20 @@ async function runFirstTouch(trigger) {
         const data = await amoGet(`${baseUrl}/api/v4/contacts/notes`, { limit: 250, page, "filter[note_type][0]": "call_in", "filter[note_type][1]": "call_out", "filter[updated_at][from]": String(from) });
         const list = (data && data._embedded && data._embedded.notes) || [];
         if (!list.length) break;
-        for (const n of list) addCall(n);
+        for (const n of list) {
+          addCall(n);
+          if (n.note_type === "call_out" && n.entity_id) (contactOut[n.entity_id] || (contactOut[n.entity_id] = [])).push(n.created_at);
+        }
         if (list.length < 250) break;
         if (page % 100 === 0) console.log("VSC FTOUCH: ноты контактов, страница " + page + "…");
       }
     } catch (e) { console.error("VSC FTOUCH contacts/notes:", e && e.message); }
+    // Исходящий звонок в КОНТАКТ сделки после её создания — тоже первое касание (менеджер звонит из карточки
+    // контакта, нота ложится туда). Данные из того же съёма нот, лишних запросов к amoCRM нет.
+    for (const id in leads) {
+      const L = leads[id];
+      for (const cid of L.cids || []) for (const t of contactOut[cid] || []) if (t >= L.t0 && (L.out == null || t < L.out)) L.out = t;
+    }
     // 3) Исходящие сообщения мессенджеров (события; created_by=0 — боты/рассылки, пропуск)
     try {
       for (let page = 1; page < 900; page++) {
