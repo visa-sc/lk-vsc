@@ -36,6 +36,8 @@ const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); }
 // Не показывать как «не нашлись в amoCRM»: у Романенко особая должность без учётки (Андрей 06.10.2026).
 const UNMATCHED_OK = /романенко/i;
 const norm = (x) => String(x || "").toLowerCase().replace(/ё/g, "е").replace(/\s+/g, " ").trim();
+// Сменившие фамилию: имя в АТС → имя в amoCRM (то же, что STAFF_PBX_ALIAS в server.js; Андрей 10.12.2026).
+const PBX_ALIAS = { "алена сучкова": "алена гришкевич", "сучкова алена": "алена гришкевич", "любовь красикова": "любовь ягудина", "красикова любовь": "любовь ягудина" };
 const load = () => readJson(FILE);
 function save(d) {
   try { fs.writeFileSync(FILE, JSON.stringify(d, null, 1), "utf8"); return true; }
@@ -57,7 +59,7 @@ function compute() {
   // 1. Кто есть в АТС, но не нашёлся в amoCRM. Главная поломка: звонки такого
   // оператора не попадают в статистику, и это никак иначе не заметно.
   const unmatched = Object.keys(pbxExt)
-    .filter((e) => String(pbxExt[e] || "").trim() && !amoNames.has(norm(pbxExt[e])) && !UNMATCHED_OK.test(String(pbxExt[e])))
+    .filter((e) => String(pbxExt[e] || "").trim() && !amoNames.has(PBX_ALIAS[norm(pbxExt[e])] || norm(pbxExt[e])) && !UNMATCHED_OK.test(String(pbxExt[e])))
     .map((e) => ({ ext: e, name: pbxExt[e] }));
   if (unmatched.length) {
     issues.push({

@@ -1776,6 +1776,10 @@ function loadCallStats() {
 // Кого не показывать в «В АТС есть, в amoCRM не нашлись»: у Романенко Екатерины особая
 // должность без учётки amoCRM — это нормально (Андрей 06.10.2026).
 const STAFF_UNMATCHED_OK = /романенко/i;
+// Сменившие фамилию: в справочнике АТС старое имя, в amoCRM новое (Андрей 10.12.2026).
+// Сучкова Алёна с сентября 2026 в ведомости Кати — Гришкевич; Красикова Любовь в amoCRM — Ягудина.
+// Ключ — имя в АТС, значение — имя пользователя amoCRM (без учёта регистра и ё).
+const STAFF_PBX_ALIAS = { "алена сучкова": "алена гришкевич", "сучкова алена": "алена гришкевич", "любовь красикова": "любовь ягудина", "красикова любовь": "любовь ягудина" };
 app.get("/admin/api/vsc/staffperf", requireAdmin, (req, res) => {
   const d = loadStaffPerf();
   const cs = loadCallStats();
@@ -1814,7 +1818,8 @@ app.get("/admin/api/vsc/staffperf", requireAdmin, (req, res) => {
     Object.keys(px.months).forEach((mk) => {
       const be = px.months[mk].byExt || {};
       Object.keys(be).forEach((ext) => {
-        const nm = norm((px.ext || {})[ext]); if (!nm) return;
+        let nm = norm((px.ext || {})[ext]); if (!nm) return;
+        if (STAFF_PBX_ALIAS[nm]) nm = STAFF_PBX_ALIAS[nm];
         ((byName[nm] || (byName[nm] = {}))[mk] = be[ext]);
       });
     });
@@ -1825,7 +1830,7 @@ app.get("/admin/api/vsc/staffperf", requireAdmin, (req, res) => {
     // иначе администраторы ОРК выглядели «без учётки в amoCRM», хотя она у них есть.
     const amoNames = new Set((d.users || []).map((u) => norm(u.name)).concat(((roster && roster.users) || []).filter((u) => u.active).map((u) => norm(u.name))));
     pbxUnmatched = Object.keys(px.ext || {})
-      .filter((e) => (px.ext[e] || "").trim() && !amoNames.has(norm(px.ext[e])) && !STAFF_UNMATCHED_OK.test(String(px.ext[e])))
+      .filter((e) => (px.ext[e] || "").trim() && !amoNames.has(STAFF_PBX_ALIAS[norm(px.ext[e])] || norm(px.ext[e])) && !STAFF_UNMATCHED_OK.test(String(px.ext[e])))
       .map((e) => ({ ext: e, name: px.ext[e] }));
     (d.users || []).forEach((u) => {
       const rec = byName[norm(u.name)]; if (!rec) return;
@@ -6841,6 +6846,8 @@ async function vscFetchAll() {
   // «ТАРГЕТ» KPI-таблицы (Андрей 06.10.2026). Факт прошлого месяца — как был, из листа.
   for (let i = 0; i < months.length; i++) {
     const ym = katedata.nameYm(months[i].name), pl = ym ? katedata.opPlan(ym) : null;
+    const of = ym ? katedata.opFact(ym) : null;   // факт ОП по сделкам с участием отдела продаж (10.12.2026)
+    if (of) months[i] = Object.assign({}, months[i], { ctrl: Object.assign({}, months[i].ctrl || {}, { opCV: of.cv, opATV: of.atv }) });
     if (!pl) continue;
     const ctrl = Object.assign({}, months[i].ctrl || {}, { planATV: pl.atv, planCV: pl.cv, planKate: { by: pl.by, at: pl.at, state: pl.state } });
     delete ctrl.planSrc;
@@ -8738,7 +8745,8 @@ async function vscSpbPnl() {
     const nameY = +((/(20\d\d)/.exec(name) || [])[1] || 2026);
     // 10.12.2026 (Андрей): зарплаты нового месяца берём сразу из черновика Кати, не дожидаясь закрытия, и
     // пересчитываем при её правках. Пока месяц у неё не закрыт — пометка fotDraft («предварительно»).
-    rec.fotDraft = false;
+    rec.fotDraft = !!(zm && zm.draft && rec.fot != null);   // месяц в ФОТ пока черновиком Кати
+    if (rec.fotDraft) rec.fotDraftAt = zm.draftAt;
     if (rec.fot == null && mIdx >= 0) {
       try { const dr = await zarplata.kateOpenDept(nameY + "-" + String(mIdx + 1).padStart(2, "0"), "orkSpb"); if (dr) { rec.fot = dr.accrued; rec.fotDraft = true; rec.fotDraftAt = dr.at; } } catch (_) {}
     }

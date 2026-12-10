@@ -343,10 +343,10 @@ const ymOfName = (name) => { const p = norm(name).split(" "); const mi = RU_MONT
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch (_) { return null; } };
 
 // Один закрытый месяц Кати → тот же объект, что даёт разбор Google-листа.
-function kateMonth(ym) {
-  const closed = readJson(path.join(KATE_ZP_DIR, "closed", ym + ".json"));
+function kateMonth(ym, draft) {
+  const closed = draft ? { rows: draft.rows } : readJson(path.join(KATE_ZP_DIR, "closed", ym + ".json"));
   if (!closed || !Array.isArray(closed.rows) || !closed.rows.length) return null;
-  const fot = readJson(path.join(KATE_ZP_DIR, "fot", ym + ".json")) || {};
+  const fot = (draft ? draft.fot : readJson(path.join(KATE_ZP_DIR, "fot", ym + ".json"))) || {};
   const year = +ym.slice(0, 4), mi = +ym.slice(5, 7) - 1;
   const monthName = RU_TITLE[mi] + " " + year;
   const people = closed.rows.map((r) => {
@@ -390,32 +390,84 @@ function kateMonth(ym) {
     hasDepts: true,
     deptAvgSeed: null,
     source: "work",                                    // подпись в интерфейсе: месяц из модуля Кати
+    draft: !!draft,                                    // зарплаты у Кати ещё не закрыты — предварительно
+    draftAt: draft ? draft.at : null,
     closedAt: closed.closedAt || fot.closedAt || null,
     managerPay: has(fot.managerPay) ? Number(fot.managerPay) : null
   };
 }
 // Все закрытые у Кати месяцы начиная с сентября 2026. Файлы маленькие, но читаем
 // не чаще раза в 5 минут.
+// 10.12.2026 (Андрей): месяц появляется в ФОТ сразу, как у Кати заведены зарплаты (months/ГГГГ-ММ.json),
+// не дожидаясь её кнопки «закрыть»; при её правках пересчитывается. Черновик считается ЕЁ ЖЕ кодом
+// (calcMonth + fotSnapshot) в отдельном процессе tools/kateZpCalc.js под kateadmin, без записи на диск, —
+// октябрь этим путём совпал с её закрытым файлом до копейки. Пересчёт — при изменении её файла месяца
+// или раз в 30 минут (взносы «Потока» меняются без правки файла).
+// Заморозка как во всех разделах /vsc: месяц N фиксируется 1-го числа месяца N+2 по МСК (ноябрь — 1 января)
+// тем, что есть на тот момент (закрытый месяц или черновик), и дальше не меняется. Снимки — .vscZpFrozen.json.
+const FROZEN_FILE = path.join(__dirname, ".vscZpFrozen.json");
+const _draft = {};
+const mskYm = () => new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 7);
+const freezeDue = (ym) => { const y = +ym.slice(0, 4), m = +ym.slice(5, 7); return Date.now() + 3 * 3600 * 1000 >= Date.UTC(y, m + 1, 1); };
+function runDraft(ym, mt) {
+  const c = _draft[ym] || (_draft[ym] = {});
+  if (c.pending) return;
+  c.pending = true;
+  require("child_process").execFile("/usr/sbin/runuser", ["-u", "kateadmin", "--", process.execPath, path.join(__dirname, "tools", "kateZpCalc.js"), ym, "--fot"],
+    { timeout: 60000, maxBuffer: 4 * 1024 * 1024, env: { PATH: "/usr/bin:/bin" } }, (err, out) => {
+      c.pending = false;
+      let j = null; try { j = JSON.parse(out || "{}"); } catch (_) {}
+      if (j && Array.isArray(j.rows) && j.rows.length && j.status !== "closed" && j.fot && j.fot.ok) {
+        c.data = { rows: j.rows, fot: j.fot, at: Date.now() }; c.mt = mt; c.at = Date.now(); _kate = null;
+      } else { c.at = Date.now(); if (err || (j && j.fot && !j.fot.ok)) console.error("ZARPLATA draft " + ym + ":", (err && err.message) || (j && j.fot && j.fot.error) || "нет данных"); }
+    });
+}
 let _kate = null, _kateAt = 0;
-function kateMonths() {
-  if (_kate && Date.now() - _kateAt < 5 * 60 * 1000) return _kate;
+function kateMonths(opts) {
+  const withDraft = !(opts && opts.noDraft);
+  if (withDraft && _kate && Date.now() - _kateAt < 5 * 60 * 1000) return _kate;
   const out = {};
+  const closedYm = new Set();
   try {
     fs.readdirSync(path.join(KATE_ZP_DIR, "closed"))
       .map((f) => (/^(\d{4}-\d{2})\.json$/.exec(f) || [])[1]).filter(Boolean)
       .filter((ym) => ym >= KATE_FROM_YM).sort()
-      .forEach((ym) => { try { const m = kateMonth(ym); if (m) out[m.month] = m; } catch (e) { console.error("ZARPLATA work " + ym + ":", e && e.message); } });
+      .forEach((ym) => { closedYm.add(ym); try { const m = kateMonth(ym); if (m) out[m.month] = m; } catch (e) { console.error("ZARPLATA work " + ym + ":", e && e.message); } });
   } catch (e) { if (e.code !== "ENOENT") console.error("ZARPLATA work:", e && e.message); }
+  if (!withDraft) return out;
+  // Открытые месяцы Кати (прошедшие, не текущий) — черновиком.
+  try {
+    fs.readdirSync(path.join(KATE_ZP_DIR, "months"))
+      .map((f) => (/^(\d{4}-\d{2})\.json$/.exec(f) || [])[1]).filter(Boolean)
+      .filter((ym) => ym >= KATE_FROM_YM && ym < mskYm() && !closedYm.has(ym)).sort()
+      .forEach((ym) => {
+        let mt = 0; try { mt = fs.statSync(path.join(KATE_ZP_DIR, "months", ym + ".json")).mtimeMs; } catch (_) { return; }
+        const c = _draft[ym];
+        if (!c || (!c.pending && (c.mt !== mt || Date.now() - (c.at || 0) > 30 * 60 * 1000))) runDraft(ym, mt);
+        if (c && c.data) { try { const m = kateMonth(ym, c.data); if (m) out[m.month] = m; } catch (e) { console.error("ZARPLATA draft " + ym + ":", e && e.message); } }
+      });
+  } catch (e) { if (e.code !== "ENOENT") console.error("ZARPLATA months:", e && e.message); }
+  // Заморозка: снимок месяца N с 1-го числа N+2 — навсегда.
+  let fr = readJson(FROZEN_FILE) || {}; let dirty = false;
+  Object.values(out).forEach((m) => {
+    const ym = m.year + "-" + String(m.mi + 1).padStart(2, "0");
+    if (!fr[ym] && freezeDue(ym)) { fr[ym] = Object.assign({}, m, { frozenAt: new Date().toISOString() }); dirty = true; }
+  });
+  if (dirty) { try { fs.writeFileSync(FROZEN_FILE + ".tmp", JSON.stringify(fr)); fs.renameSync(FROZEN_FILE + ".tmp", FROZEN_FILE); } catch (e) { console.error("ZARPLATA freeze:", e.message); } }
+  Object.keys(fr).forEach((ym) => { const m = fr[ym]; if (m && m.month) out[m.month] = Object.assign({}, m, { frozen: true }); });
   _kate = out; _kateAt = Date.now();
   return out;
 }
+// Прогрев черновиков после старта, затем раз в 30 минут — чтобы первый заход в /vsc уже видел месяц.
+setTimeout(() => { try { kateMonths(); } catch (_) {} }, 30 * 1000).unref();
+setInterval(() => { _kate = null; try { kateMonths(); } catch (_) {} }, 30 * 60 * 1000).unref();
 // Google до августа + модуль Кати с сентября. Google-листы с сентября отбрасываем,
 // даже если они там есть: они больше не ведутся (сентябрьский лист пустой).
-function merged(data) {
+function merged(data, opts) {
   if (!data || !data.months) return data;
   const months = {};
   Object.keys(data.months).forEach((k) => { const ym = ymOfName(k); if (!ym || ym < KATE_FROM_YM) months[k] = data.months[k]; });
-  Object.assign(months, kateMonths());
+  Object.assign(months, kateMonths(opts));
   return Object.assign({}, data, { months: months, kateFrom: KATE_FROM_YM });
 }
 // Люди закрытого месяца Кати для блоков отпускных и белых зарплат.
@@ -492,7 +544,8 @@ function getZarplata(force) {
 
 // Снимок без похода в Google — для крона экспорта Кате (tools/fot-export.js):
 // последний разбор таблицы с диска + её закрытые месяцы, как отдаёт /vsc.
-function getZarplataSnapshot() { return merged(loadDisk()); }
+// Черновики незакрытых месяцев Кате обратно не отдаём — только закрытые.
+function getZarplataSnapshot() { return merged(loadDisk(), { noDraft: true }); }
 
 // Черновик НЕзакрытого месяца у Кати (months/ГГГГ-ММ.json) — начисления отдела. Для прибыли СПб
 // (Андрей 10.12.2026: «считать сразу, как появляются зарплаты нового месяца, и пересчитывать при правках»).

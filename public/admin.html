@@ -5142,6 +5142,8 @@
       }
       function vscZarplataRender(box, j) {
         const months = j.data.months || {}, mgrPay = j.managerPay || {}, cityRev = j.cityRevenue || null, plCalls = j.plCalls || {};
+        // Месяц, у которого зарплаты Кати ещё не закрыты, идёт черновиком её же расчёта (10.12.2026) — помечаем «*».
+        const zpMonthLbl = (m) => escapeHtml(m.month) + (m.draft ? '<span title="Предварительно: зарплаты месяца у Кати ещё не закрыты, цифры обновляются при её правках" style="color:#b07a1e;font-weight:600;"> *</span>' : "");
         // Звонки первой линии берём из самой АТС: принято её операторами за месяц.
         // Это точнее нот amoCRM и есть за весь год.
         const pbxData = j.pbx || null;
@@ -5232,7 +5234,7 @@
           const rv = revenueOf(m.month);
           const fotRev = (rv && m.fotTotal != null) ? m.fotTotal / rv * 100 : null;
           const col = (v) => (v != null && v < 0) ? ' color:#b0263a;' : "";
-          return '<tr><td ' + L + '>' + escapeHtml(m.month) + '</td>'
+          return '<tr><td ' + L + '>' + zpMonthLbl(m) + '</td>'
             + '<td ' + TD + '>' + m.staff + '</td>'
             + '<td ' + TD + '>' + rub(m.fotTotal) + '</td>'
             + '<td ' + TD + '><b>' + rub(m.avgSalary) + '</b></td>'
@@ -5284,7 +5286,7 @@
         if (withDepts.length) {
           const r2 = withDepts.map(function (m) {
             const seeded = !m.hasDepts && m.deptAvgSeed;
-            return '<tr><td ' + L + '>' + escapeHtml(m.month) + (seeded ? '<span style="color:#9096a3;font-weight:400;"> ∗</span>' : "") + '</td>'
+            return '<tr><td ' + L + '>' + zpMonthLbl(m) + (seeded ? '<span style="color:#9096a3;font-weight:400;"> ∗</span>' : "") + '</td>'
               + DK.map(function (k) {
                 if (seeded) { const v = m.deptAvgSeed[k]; return '<td ' + TD + '>' + (v != null ? money(v) : "—") + '</td>'; }
                 const d = m.depts[k];
@@ -5319,7 +5321,7 @@
         let htmlDeptSum = "";
         if (withSum.length) {
           const rS = withSum.map(function (m) {
-            return '<tr><td ' + L + '>' + escapeHtml(m.month) + '</td>'
+            return '<tr><td ' + L + '>' + zpMonthLbl(m) + '</td>'
               + DKS.map(function (k) {
                 const d = m.depts[k];
                 return '<td ' + TD + '>' + (d ? money(d.accrued) + '<span style="color:#9096a3;font-weight:400;"> · ' + d.staff + ' чел.</span>' : "—") + '</td>';
@@ -5395,7 +5397,7 @@
         // Текущий месяц идёт последней строкой накопленным итогом; в «В среднем за год»
         // он не входит — там только закрытые месяцы.
         const r3 = spList.map(function (m) {
-          return '<tr><td ' + L + '>' + escapeHtml(m.month)
+          return '<tr><td ' + L + '>' + zpMonthLbl(m)
             + (m.partial ? ' <span style="font-size:10.5px;font-weight:700;color:#2f6db5;background:#e8f0fb;border-radius:6px;padding:1px 6px;">идёт</span>' : "") + '</td>'
             + '<td ' + TD + '>' + (m.workDays || "—") + '</td>'
             + '<td ' + TD + '>' + num1(m.vacDaysTotal) + '</td>'
@@ -5435,7 +5437,9 @@
         const workM = list.filter((m) => m.source === "work");
         const srcNote = workM.length
           ? "январь–" + short(list.filter((m) => m.source !== "work").slice(-1).map((m) => m.month)[0] || "август").toLowerCase() + " — зарплатная таблица Google (прочитана " + escapeHtml(upd) + " МСК) · "
-            + workM.map((m) => short(m.month).toLowerCase()).join(", ") + " — расчёт зарплат на work.voyotravel.ru"
+            + workM.map((m) => short(m.month).toLowerCase() + (m.draft ? "*" : "")).join(", ") + " — расчёт зарплат на work.voyotravel.ru"
+            + (workM.some((m) => m.draft) ? " · * предварительно: месяц у Кати ещё не закрыт, берётся её текущий расчёт и обновляется при правках" : "")
+            + " · месяц замораживается 1-го числа через месяц (ноябрь — 1 января)"
           : "зарплатная таблица прочитана: " + escapeHtml(upd) + " МСК";
         html += '<div style="font-size:11.5px;color:#9096a3;margin-top:12px;">' + srcNote + '</div>';
         box.innerHTML = html;
@@ -7134,7 +7138,11 @@
                   grid += gL('Отмена день в день') + '<span title="' + escapeHtml(sdTitle) + '" style="font-weight:700;color:#6b7280;white-space:nowrap;cursor:help;">' + money2(sd)
                     + ' <span style="font-weight:400;">· ' + (s.sameDayList || []).length + ' шт.</span></span>';
                 }
-                grid += gL('Остаётся') + gV(money2(uncovered) + ' ' + (crit ? '❗' : '✓'), crit ? '#b0263a' : '#2c7a43');
+                grid += gL('Остаётся') + gV(money2(Math.abs(uncovered)) + ' ' + (crit ? '❗' : '✓'), crit ? '#b0263a' : '#2c7a43');
+                // Направление словами (10.12.2026): минус читался как «недостача», а значит он «в банке больше таблицы»
+                if (crit) grid += gL('') + '<span style="font-size:11.5px;color:#6b7280;">' + (uncovered < 0
+                  ? 'в банке больше, чем в таблице: покупка не внесена в таблицу'
+                  : 'в таблице больше, чем в банке (с холдами): строки, которых нет в выписке') + '</span>';
               }
             }
             grid += '</div>' + frozenNote;
@@ -7198,7 +7206,7 @@
       // total). Если ниже — подсветим красным.
       function vscPlanOpCheck() {
         const wrap = document.createElement("div"); wrap.className = "vsc-chart"; wrap.style.marginTop = "22px";
-        const h = document.createElement("div"); h.className = "vsc-chart-h"; h.textContent = "План ОП — проверка (план месяца должен быть выше факта прошлого)";
+        const h = document.createElement("div"); h.className = "vsc-chart-h"; h.textContent = "План ОП — проверка (план месяца должен быть выше факта прошлого; по сделкам отдела продаж)";
         wrap.appendChild(h);
         const ms = vscData.months || [];
         const shortN = (n) => String(n || "").replace(/\s*20\d\d/, "").trim();
@@ -7211,8 +7219,11 @@
         for (let i = 0; i < ms.length; i++) {
           const c = ms[i] && ms[i].ctrl; if (!c || (c.planATV == null && c.planCV == null)) continue;
           let prevC = null, prevName = "";
-          for (let j = i - 1; j >= 0; j--) { const pc = ms[j] && ms[j].ctrl; if (pc && (pc.actualATV != null || pc.actualCV != null)) { prevC = pc; prevName = ms[j].name; break; } }
+          for (let j = i - 1; j >= 0; j--) { const pc = ms[j] && ms[j].ctrl; if (pc && (pc.actualATV != null || pc.actualCV != null || pc.opCV != null)) { prevC = pc; prevName = ms[j].name; break; } }
           if (!prevC) continue;
+          // С сентября 2026 факт — по сделкам с участием отдела продаж («Стафф» Кати), на эту конверсию
+          // ставится план (Андрей 10.12.2026); раньше — общий Grand total KPI-листа.
+          if (prevC.opCV != null || prevC.opATV != null) prevC = Object.assign({}, prevC, { actualCV: prevC.opCV != null ? prevC.opCV : prevC.actualCV, actualATV: prevC.opATV != null ? prevC.opATV : prevC.actualATV, _op: true });
           rowsHtml.push('<tr class="planop-row" style="border-top:1px solid #f0eef5;"><td style="padding:7px 10px;font-weight:600;color:#1d2330;">' + escapeHtml(shortN(ms[i].name)) + '</td>' + cell(c.planATV, prevC.actualATV, "money") + cell(c.planCV, prevC.actualCV, "pct") + '</tr>');
           // Подпись «какие ячейки листа взяли» (просьба Андрея 22.07) — для месяцев,
           // где сервер вернул координаты (живые месяцы; в старых снимках их нет).
@@ -7221,7 +7232,7 @@
             const st = { draft: "черновик, ещё не утверждён", approved: "утверждён" }[pk.state] || pk.state;
             notes.push(shortN(ms[i].name) + ": план — раздел Кати «Управление персоналом → Стафф → План на месяц ОП»"
               + (pk.by ? ", поставил(а) " + pk.by : "") + (dt ? " " + dt : "") + (st ? " (" + st + ")" : "")
-              + "; факт для сравнения — Grand total листа «" + prevName + "».");
+              + "; факт для сравнения — " + (prevC._op ? "конверсия и средний чек по сделкам отдела продаж за " + shortN(prevName).toLowerCase() + " («Стафф» Кати)" : "Grand total листа «" + prevName + "»") + ".");
           } else if (c.planSrc) {
             const s = c.planSrc, ps = prevC.planSrc;
             let t = shortN(ms[i].name) + ": план — лист «" + ms[i].name + "», ячейки " +

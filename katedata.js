@@ -160,6 +160,18 @@ function opPlan(ym) {
     state: (j.approve && j.approve.state) || "" };
 }
 
+// ФАКТ отдела продаж за месяц из «Стаффа» Кати (data/staffperf/op/pay-ГГГГ-ММ.json, расчёт бонуса
+// руководителей): конверсия и средний чек по сделкам, где участвовал отдел продаж (convFact/atvFact).
+// Андрей 10.12.2026: план ОП Катя ставит именно на эту конверсию, а не на общую по всей компании.
+function opFact(ym) {
+  const j = readJson(KATE + "/staffperf/op/pay-" + ym + ".json");
+  if (!j) return null;
+  const s = JSON.stringify(j.data || j);
+  const c = /"convFact":\s*([0-9.]+)/.exec(s), a = /"atvFact":\s*([0-9.]+)/.exec(s);
+  if (!c && !a) return null;
+  return { cv: c ? Math.round(Number(c[1]) * 1000) / 10 : null, atv: a ? Math.round(Number(a[1])) : null, sentAt: j.sentAt || "" };
+}
+
 // Дневной ПЛАН таргета по контактам (МСК/СПБ) из того же файла Кати: слой `plan` — как
 // расписали по графику на начало месяца, по сотрудникам ({сотрудник: {день: {m, s}}}),
 // или `planTotals` — общими числами на день. Нужен, когда в KPI-таблице колонки
@@ -266,5 +278,5 @@ async function cashNoCheck(ym) {
   }
 }
 
-module.exports = { FROM_YM, KATE, ymName, nameYm, returnMonths, amoMonths, returnsForDashboard, returnsSpb, returnsByEntity, returnsSbory,
+module.exports = { opFact, FROM_YM, KATE, ymName, nameYm, returnMonths, amoMonths, returnsForDashboard, returnsSpb, returnsByEntity, returnsSbory,
   sboryIncome, taxesMonth, entityRevenue, entityCashNo, cashNoCheck, opPlan, opTargetPlan, pbxMissedDay, platformKpi, OP_PLAN_FROM_YM, fotSplit, init };
