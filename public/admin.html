@@ -2977,6 +2977,13 @@
         return null;
       }
       function vscSumDays(days, key) { const v = (days || []).map((d) => (d ? d[key] : null)).filter((x) => x != null && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) : null; }
+      // Идущий (неполный) месяц по МСК — по имени «Декабрь 2026». У сумм (деньги, штуки) стрелку к прошлому
+      // полному месяцу не рисуем, пишем «идёт»: 9 дней против полного месяца давали ▼57–68% (аудит 10.12.2026).
+      function vscIsCurMonthName(name) {
+        const p = /^([А-Яа-яёЁ]+)\s+(\d{4})$/.exec(String(name || "").trim()); if (!p) return false;
+        const n = vscMskNow(); const MI = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
+        return +p[2] === n.getFullYear() && MI.indexOf(p[1].toLowerCase()) === n.getMonth();
+      }
       function vscBarChart(kpi, series, opts) {
         const wrap = document.createElement("div"); wrap.className = "vsc-chart";
         const h = document.createElement("div"); h.className = "vsc-chart-h"; h.innerHTML = kpi.labelHtml || escapeHtml(kpi.label);
@@ -3010,7 +3017,9 @@
           let prevV = null;
           for (let j = i - 1; j >= 0; j--) { if (vals[j] != null) { prevV = vals[j]; break; } }
           const dl = document.createElement("div"); dl.className = "vsc-bar-d";
-          if (v != null && prevV != null && prevV !== 0) {
+          if (s.cur && v != null && (kpi.fmt === "money" || kpi.fmt === "int" || kpi.fmt === "num")) { dl.className = "vsc-bar-d flat"; dl.textContent = "идёт"; dl.title = "Месяц ещё идёт: сравнивать с полным прошлым месяцем нельзя"; }
+          else if (kpi.noArrow) { /* налоги: стрелка без смысла (▲3988% апрель→май) */ }
+          else if (v != null && prevV != null && prevV !== 0) {
             const pct = Math.round((v - prevV) / Math.abs(prevV) * 100);
             if (pct === 0) { dl.className = "vsc-bar-d flat"; dl.textContent = "0%"; }
             else {
@@ -4190,7 +4199,7 @@
       // Вкладка «Ежемесячный контроль»: качество звонков/контактов + отзывы — всё по
       // месяцам, без плиток-цифр. Не зависит от переключателя гранулярности дашборда.
       function renderVscMonthly() {
-        const monthSeries = vscChartMonths().map((mm) => ({ x: vscShortMonth(mm.name), k: mm.total || {} }));
+        const monthSeries = vscChartMonths().map((mm) => ({ x: vscShortMonth(mm.name), k: mm.total || {}, cur: vscIsCurMonthName(mm.name) }));
         const short = (n) => /^\d{4} год$/.test(String(n || "")) ? String(n) : String(n || "").replace(/\s*20\d\d/, "").trim();
         // ── Возвраты — по месяцам (по просьбе Андрея: САМЫЙ ВЕРХ раздела) ──
         const retSeries = vscChartMonths().map((mm) => ({ x: short(mm.name), k: mm.total ? { returnsPct: mm.total.returnsPct, retUslugi: mm.total.retUslugi, ourPct: mm.total.returnsOurPct, notOurPct: mm.total.returnsNotOurPct, unknownPct: mm.total.returnsUnknownPct } : {} }));
@@ -4213,7 +4222,7 @@
         const cr = vscData.cityRevenue;
         if (cr && cr.months && Object.keys(cr.months).length) {
           const MONTHS_RU = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"];
-          let crSeries = Object.keys(cr.months).map(Number).sort((a, b) => a - b).map((m) => ({ x: MONTHS_RU[m], k: cr.months[String(m)] }));
+          let crSeries = Object.keys(cr.months).map(Number).sort((a, b) => a - b).map((m) => ({ x: MONTHS_RU[m], k: cr.months[String(m)], cur: (cr.year == null || +cr.year === vscMskNow().getFullYear()) && m === vscMskNow().getMonth() }));
           // С 2027: сервер отдаёт cr.years { "2026": {months}, "2027": {...} } — прошлые годы сворачиваем.
           if (cr.years && Object.keys(cr.years).length > 1) {
             const MF = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
@@ -4245,7 +4254,7 @@
         vscContent.appendChild(vscReviewsChart("Отзывы — Санкт-Петербург", spb, revYear));
 
         // ── Сделки и реклама по месяцам (из нижнего сводного блока листа) ──
-        const ctrlSeries = vscChartMonths().filter((mm) => mm.ctrl).map((mm) => ({ x: short(mm.name), k: mm.ctrl }));
+        const ctrlSeries = vscChartMonths().filter((mm) => mm.ctrl).map((mm) => ({ x: short(mm.name), k: mm.ctrl, cur: vscIsCurMonthName(mm.name) }));
         // Item 10 — % повторных сделок.
         const h3 = document.createElement("div"); h3.className = "ref-sec-h"; h3.style.marginTop = "22px"; h3.textContent = "Сделки — по месяцам" + vscYearsLabel(vscData.months);
         vscContent.appendChild(h3);
@@ -4260,14 +4269,14 @@
         vscContent.appendChild(vscBarChart({ key: "cplExtra", label: "CPL с учётом доп. расходов", fmt: "money", good: -1 }, ctrlSeries));
         vscContent.appendChild(vscBarChart({ key: "drrExtra", label: "ДРР с учётом доп. расходов", fmt: "pct", good: -1 }, ctrlSeries));
         // Item 13 — налоги (вынесенный НДС, налог 5%, расхождение с фактом НДС).
-        const taxSeries = vscChartMonths().map((mm) => ({ x: short(mm.name), k: mm.taxes || {} }));
+        const taxSeries = vscChartMonths().map((mm) => ({ x: short(mm.name), k: mm.taxes || {}, cur: vscIsCurMonthName(mm.name) }));
         const h6 = document.createElement("div"); h6.className = "ref-sec-h"; h6.style.marginTop = "22px"; h6.textContent = "Налоги — по месяцам";
         h6.appendChild(vscInfo("<b>Откуда</b><br>С июля 2026 — «Касса → CRM-факт» Кати на work.voyotravel.ru, ровно её расчёт налогов. Январь–июнь — прежняя таблица «срм-факт»."
           + "<br><br><b>База</b> — бюджеты сделок, оформленных на четыре юрлица (Альта, Комисаренко, Панфилова, Эй Кей). Сделки без договора (наличные без чека, крипто-кошелёк, наличные в валюте) и сборы в базу не входят — поэтому выручка может расти, а налог нет: в сентябре выручка выросла за счёт ВНЖ без договора (2,35 млн против 0,86 млн в августе), а база 9,21 млн против 9,37 млн."
           + "<br><br><b>Предполагаемый НДС</b> = база × 5 %. <b>Налог 5 %</b> = база × 5 %: база — наши услуги уже без НДС, но с налогом внутри. С июля пересчитано так по данным Кати (прежняя таблица прибавляла НДС к базе налога и завышала его); январь–июнь — как в прежней таблице. <b>Расхождение</b> = НДС, вынесенный в сделках, минус предполагаемый."));
         vscContent.appendChild(h6);
-        vscContent.appendChild(vscBarChart({ key: "nds", label: "Вынесенный НДС (предполагаемый, из выручки)", fmt: "money", good: 0 }, taxSeries));
-        vscContent.appendChild(vscBarChart({ key: "tax5", label: "Налог 5%", fmt: "money", good: 0 }, taxSeries));
+        vscContent.appendChild(vscBarChart({ key: "nds", label: "Вынесенный НДС (предполагаемый, из выручки)", fmt: "money", good: 0, noArrow: true }, taxSeries));
+        vscContent.appendChild(vscBarChart({ key: "tax5", label: "Налог 5%", fmt: "money", good: 0, noArrow: true }, taxSeries));
         const rasxData = vscChartMonths().map((mm) => ({ x: short(mm.name), v: mm.taxes && mm.taxes.rasx != null ? Math.round(mm.taxes.rasx) : null }));
         // График расхождения и проверка НДС и налога — одна карточка; таблица — под «Подробнее»,
         // как у прибыли Питера (Андрей 06.10.2026).
@@ -4373,7 +4382,11 @@
             const k = MKT.season[mi];
             const rf = MKT.rfYear / 12 * k, mskM = MKT.mskYear / 12 * k, spbM = MKT.spbYear / 12 * k;
             const revM = (mm.total && mm.total.budget) ? mm.total.budget / 1e6 : null; // млн ₽
-            const cr = vscData.cityRevenue && vscData.cityRevenue.months && vscData.cityRevenue.months[String(mi)];
+            // Выручка по городам — за ГОД этого месяца: с 2027 текущий файл хранит только свой год,
+            // прошлые лежат в cityRevenue.years (аудит 10.12.2026: без года январь 2027 взял бы январь 2026).
+            const crAll = vscData.cityRevenue || {};
+            const crY = (crAll.year == null || +crAll.year === +p[2]) ? crAll : ((crAll.years || {})[p[2]] || {});
+            const cr = crY.months && crY.months[String(mi)];
             mktRows.push({
               x: String(mm.name || "").replace(/\s*20\d\d/, "").trim(),
               rf: rf, msk: mskM, spb: spbM, rev: revM,

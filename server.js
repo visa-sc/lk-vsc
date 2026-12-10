@@ -8839,7 +8839,8 @@ function vscSboryExpSave(m) { try { fs.writeFileSync(VSC_SBORY_EXP_FILE, JSON.st
 // после перезапуска процесса память пустая и блок висел бы на спиннере.
 const VSC_SBORY_CACHE_FILE = path.join(__dirname, ".vscSboryCache.json");
 // Версия расчёта: при смене источников поднимаем — старый кэш с диска не подхватится.
-const VSC_SBORY_CACHE_V = 4;   // 2 — данные Кати; 3 — сброс после ошибки в полях; 4 — возвраты снова из Google-таблицы (06.10.2026)
+const VSC_SBORY_CACHE_V = 5;   // 5 — из расхода «Потока» вычтена строка «ВНЖ» (10.12.2026)
+const _VSC_SBORY_V_OLD = 4;   // 2 — данные Кати; 3 — сброс после ошибки в полях; 4 — возвраты снова из Google-таблицы (06.10.2026)
 let _sboryCache = { at: 0, data: null }, _sboryRunning = false;
 function _sboryFromDisk() {
   if (_sboryCache.data) return _sboryCache.data;
@@ -9342,8 +9343,13 @@ app.get("/admin/api/vsc/profit-history", requireAdmin, (req, res) => {
     const m = /^([А-Яа-яёЁ]+)\s+(\d{4})$/.exec(String(name).trim()); if (!m || !RU[m[1].toLowerCase()]) return;
     const ym = m[2] + "-" + String(RU[m[1].toLowerCase()]).padStart(2, "0");
     const v = Number(manual[name]);
-    if (ym > lastYm && isFinite(v)) { months[ym] = Math.round(v); added.push(ym); }
+    // С 2026 — прибыль дашборда (та же, что в графике «Прибыль по месяцам»): январь–март в файле расходились
+    // с ней на +4 667 / −2 285 / +245 ₽ (аудит 10.12.2026).
+    if ((ym > lastYm || ym >= "2026-01") && isFinite(v)) { months[ym] = Math.round(v); if (ym > lastYm) added.push(ym); }
   });
+  // 2023–2025 — таблица Андрея (VSC_PROFIT_PAST), как в графике «Прибыль по годам»: в файле из VSC.xlsx
+  // 12 месяцев расходились с ней (итоги лет −16 617 / −285 / −124 638 ₽). Файл остаётся для 2016–2022.
+  Object.keys(VSC_PROFIT_PAST).forEach((y) => VSC_PROFIT_PAST[y].forEach((v, i) => { if (v != null) months[y + "-" + String(i + 1).padStart(2, "0")] = Math.round(v); }));
   res.json({ success: true, data: Object.assign({}, _profHist, { months: months, historyTo: lastYm, manualMonths: added.sort() }) });
 });
 // ═══ КОНЕЦ БЛОКА «Прибыль за всё время» ══════════════════════════════════════
@@ -9438,8 +9444,20 @@ async function runFirstTouch(trigger) {
     const baseUrl = `https://${AMO_SUBDOMAIN}.amocrm.ru`;
     const prev = loadFirstTouch();
     const yearFrom = Math.floor(Date.UTC(FTOUCH_YEAR, 0, 1) / 1000) - 3 * 3600;
-    const winFrom = Math.floor(Date.now() / 1000) - FTOUCH_WINDOW_DAYS * 86400;
-    const from = prev && prev.months ? Math.max(yearFrom, winFrom) : yearFrom; // первый прогон — вся история года
+    // Окно начинается с 1-го числа месяца (МСК), в котором лежит «сейчас − 75 дней». Раньше начиналось с
+    // середины месяца: пограничный месяц каждую ночь пересчитывался по огрызку и затирал полное значение,
+    // в файле навсегда оставался хвост (июнь–сентябрь 2026 — 93…338 лидов вместо 3 тыс.; аудит 10.12.2026).
+    const winFrom = (() => { const d = new Date(Date.now() - FTOUCH_WINDOW_DAYS * 86400000 + 3 * 3600000); return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000) - 3 * 3600; })();
+    // Самолечение: если в файле нет какого-то месяца года до окна, начинаем с него (пересчёт один раз).
+    let gapFrom = null;
+    if (prev && prev.months) {
+      for (let mi = 0; mi < 12; mi++) {
+        const t = Math.floor(Date.UTC(FTOUCH_YEAR, mi, 1) / 1000) - 3 * 3600;
+        if (t >= winFrom) break;
+        if (!prev.months[FTOUCH_YEAR + "-" + String(mi + 1).padStart(2, "0")]) { gapFrom = t; break; }
+      }
+    }
+    const from = prev && prev.months ? Math.max(yearFrom, gapFrom != null ? gapFrom : winFrom) : yearFrom; // первый прогон — вся история года
     // 1) Лиды окна: id → { t0, ym }
     const leads = {};
     for (let page = 1; page < 500; page++) {
@@ -9612,7 +9630,9 @@ const BUYOUTS_SEED_UPTO = "2026-05";
 // показывает по ним «✓ сверено вручную» вместо расхождения. Август 2026:
 // Δ −548 543 ₽ — августовские выкупы, проведённые банком позже; Андрей
 // 03.09.2026 подтвердил «всё сверено, всё сходится». Пересверит — убрать.
-const BUYOUTS_MANUAL_OK = ["2026-08"];
+// Ноябрь 2026: +2 825,37 ₽ — строка 6573 «Отель» недовнесена на 2 825,86 (OneTwoTrip 07.11) и −0,49 округления;
+// Андрей 10.12.2026 закрыл вручную, правку проверяет Настя, сторож /root/look/buywatch.js напишет, когда поправит.
+const BUYOUTS_MANUAL_OK = ["2026-08", "2026-11"];
 const BUYOUTS_SEED = [
   { label: "Май 2023 – Декабрь 2024", deb: 149608178.92, cre: 143530513.17 },
   { ym: "2025-01", deb: 4311329.66, cre: 2876469.71 },
