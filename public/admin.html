@@ -2977,8 +2977,8 @@
         return null;
       }
       function vscSumDays(days, key) { const v = (days || []).map((d) => (d ? d[key] : null)).filter((x) => x != null && !isNaN(x)); return v.length ? v.reduce((a, b) => a + b, 0) : null; }
-      // Идущий (неполный) месяц по МСК — по имени «Декабрь 2026». У сумм (деньги, штуки) стрелку к прошлому
-      // полному месяцу не рисуем, пишем «идёт»: 9 дней против полного месяца давали ▼57–68% (аудит 10.12.2026).
+      // Идущий (неполный) месяц по МСК — по имени «Декабрь 2026» (флаг cur у рядов графиков). Стрелку
+      // у него НЕ прячем: Андрей 10.12.2026 — «лучше цифры», процент к прошлому месяцу показывать всегда.
       function vscIsCurMonthName(name) {
         const p = /^([А-Яа-яёЁ]+)\s+(\d{4})$/.exec(String(name || "").trim()); if (!p) return false;
         const n = vscMskNow(); const MI = ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"];
@@ -3017,9 +3017,7 @@
           let prevV = null;
           for (let j = i - 1; j >= 0; j--) { if (vals[j] != null) { prevV = vals[j]; break; } }
           const dl = document.createElement("div"); dl.className = "vsc-bar-d";
-          if (s.cur && v != null && kpi.good !== -1 && (kpi.fmt === "money" || kpi.fmt === "int" || kpi.fmt === "num")) { dl.className = "vsc-bar-d flat"; dl.textContent = "идёт"; dl.title = "Месяц ещё идёт: сравнивать с полным прошлым месяцем нельзя"; }
-          else if (kpi.noArrow) { /* налоги: стрелка без смысла (▲3988% апрель→май) */ }
-          else if (v != null && prevV != null && prevV !== 0) {
+          if (v != null && prevV != null && prevV !== 0) {
             const pct = Math.round((v - prevV) / Math.abs(prevV) * 100);
             if (pct === 0) { dl.className = "vsc-bar-d flat"; dl.textContent = "0%"; }
             else {
