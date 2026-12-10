@@ -63,12 +63,20 @@ function canon(t) {
   const verdict = !ok ? "сравнивать было не на чем — заказов почти не было, оставляем старую модель"
     : better ? "новая модель не хуже старой — можно переключать (переключу только по вашему «да»)"
     : "переключать не стоит — оставляем старую модель";
+  // Ночные проверки modelAudit за неделю теста (Андрей 10.12: «по ночам на время теста так же мониторь всё»)
+  let aud = "нет данных";
+  try {
+    const L = fs.readFileSync("/var/lib/engine-shadow/audit.jsonl", "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x) => String(x.at) >= "2026-12-10");
+    const bad = L.filter((x) => x.problems && x.problems.length);
+    aud = "ночей " + L.length + ", с неполадками " + bad.length + (bad.length ? " (" + bad.map((x) => String(x.at).slice(5, 10) + ": " + x.problems.join("; ").slice(0, 140)).join(" | ") + ")" : "");
+  } catch (_) {}
   const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
   const html = `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#222;max-width:640px">` +
     `<p><b>Тест переводов закончен: ${esc(verdict)}.</b></p>` +
     `<p>За ${days.size} дн. сравнено переводов: ${ok}, проверок: ${cN}. Клиенты всё время получали перевод старой модели.</p>` +
     `<ul><li>Сбоев новой модели: ${errs}.</li>` +
     `<li>Цифры (даты, номера, суммы): совпали в ${numOk + fmtOnly} из ${ok}` + (fmtOnly ? ` (в ${fmtOnly} — то же число, только написано иначе)` : "") + `; настоящие расхождения — ${realBad}.</li>` +
+    `<li>Ночные проверки сервисов на моделях за неделю: ${esc(aud)}.</li>` +
     `<li>Близки по смыслу к старым: ${close} из ${ok}. Проверки: критичные ошибки, найденные старой, нашла и новая — ${cCaught} из ${cNeed}.</li></ul>` +
     (bad.length ? `<p style="color:#777;font-size:12px">Расхождения в числах (что было у старой и нет у новой): ${bad.slice(0, 8).map((b) => esc(b.at.slice(5, 10) + ": " + b.lost.join(", "))).join("; ")}</p>` : "") + `</div>`;
   if (DRY) return console.log(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
