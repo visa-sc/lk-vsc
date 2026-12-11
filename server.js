@@ -1,4 +1,7 @@
-require("dotenv").config();
+// 11.12.2026: .env — единственный источник настроек. pm2 хранит у процесса старые значения и при перезапуске
+// подставлял их поверх .env (ночью 10.12 переключение бота на Cloudflare не применилось: ESIM_TG_RELAY и
+// ENGINE_SHADOW остались прежними). override: true — значения из .env всегда побеждают.
+require("dotenv").config({ override: true });
 
 const express = require("express");
 const path = require("path");
