@@ -2,7 +2,7 @@
 /* Недельная сводка по переводам документов — Андрею (аудит 10.12.2026, п. 6 «Видимость»:
  * «Вам — недельная сводка сбоев»). Только чтение: заказы портала Кати (data/translateOrders.json)
  * и движка (/var/www/translate-engine/.translate/orders.json). Коротко, 2–4 строки, на director@.
- *   node tools/trWeekly.js [--dry]       cron: пн 08:15 МСК  #tr-weekly
+ *   node tools/trWeekly.js [--dry]       cron: пн 08:30 МСК  #tr-weekly
  */
 "use strict";
 const fs = require("fs");
