@@ -891,7 +891,9 @@ app.post("/api/auth/request-code", smsGate, async (req, res) => {
     }
 
     const code = sms.generateCode();
-    const result = await sms.sendCode(phone, code, ip);
+    // IP клиента в SMS.RU НЕ передаём: там лимит 10 SMS с одного IP в сутки, и клиенты
+    // с общего Wi-Fi (офис) могли бы упереться. Защиту держит smsMaySend выше.
+    const result = await sms.sendCode(phone, code);
 
     if (!result.ok) {
       return res.status(502).json({ success: false, message: result.error || "Не удалось отправить SMS" });
