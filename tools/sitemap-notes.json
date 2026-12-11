@@ -1161,6 +1161,12 @@
       "what": "Расчёт цел (итог и недели — конечные числа, ответ свежий, нет ошибок «VSC FC»), журнал точности закрытых недель (прогноз против факта). При сбое /vsc показывает последний удачный расчёт (.vscForecastLastGood.json). Письмо Андрею — только при поломке.",
       "when": "ежедневно 04:35",
       "where": "tools/vscForecastWatch.js → /var/lib/vsc-forecast/accuracy.jsonl, /var/log/vsc-forecast-watch.log"
+    },
+    {
+      "name": "Окно писем Андрею",
+      "what": "Письма только Андрею вне пн 08:00 – пт 15:00 МСК (и в будни до 08:00) mail.js откладывает в .mailHold; очередь уходит в 08:00 и 12:00 будней, одинаковые темы склеены. Пароли и клиентские письма — без задержки",
+      "when": "пн–пт 08:00 и 12:00 МСК",
+      "where": "mail.js, tools/mailHoldFlush.js, cron #mail-hold-flush, журнал /var/log/mail-hold.log"
     }
   ],
   "storage": [
