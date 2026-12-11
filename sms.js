@@ -51,7 +51,24 @@ function logSms(phone, message, smsId, status) {
   } catch (e) { console.error("sms log:", e.message); }
 }
 
-async function sendMessage(phone, message) {
+function publicIp(raw) {
+  let ip = String(raw || "").trim().replace(/^::ffff:/i, "");
+  const v4 = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4) {
+    const [a, b] = [+v4[1], +v4[2]];
+    if (v4.slice(1).some((x) => +x > 255)) return "";
+    if (a === 10 || a === 127 || a === 0 || a >= 224) return "";
+    if (a === 172 && b >= 16 && b <= 31) return "";
+    if (a === 192 && b === 168) return "";
+    if (a === 169 && b === 254) return "";
+    if (a === 100 && b >= 64 && b <= 127) return "";
+    return ip;
+  }
+  if (/^[23][0-9a-f]{3}:[0-9a-f:]+$/i.test(ip)) return ip; // глобальный IPv6
+  return "";
+}
+
+async function sendMessage(phone, message, userIp) {
   const apiId = getApiId();
   if (!apiId) {
     throw new Error("SMS_RU_API_ID is not set");
@@ -70,6 +87,10 @@ async function sendMessage(phone, message) {
   };
 
   if (getSender()) params.from = getSender();
+  // IP клиента для антифрода SMS.RU (кабинет просит передавать его с кодами входа).
+  // Только публичный адрес: на локальный SMS.RU отвечает ошибкой 507 и код не уходит.
+  const pubIp = publicIp(userIp);
+  if (pubIp) params.ip = pubIp;
   if (isTestMode()) params.test = 1;
 
   try {
@@ -105,8 +126,8 @@ async function sendMessage(phone, message) {
   }
 }
 
-async function sendCode(phone, code) {
-  return sendMessage(phone, `Код для входа в личный кабинет VOYO: ${code}`);
+async function sendCode(phone, code, userIp) {
+  return sendMessage(phone, `Код для входа в личный кабинет VOYO: ${code}`, userIp);
 }
 
 async function sendQuestionnaireLink(phone, link) {

@@ -459,6 +459,61 @@ function recordStaffBypassFail(ip) {
   staffBypassFailHistory.set(key, [...(staffBypassFailHistory.get(key) || []), Date.now()]);
 }
 
+// ─── Защита от смс-бомберов (11.12.2026) ───────────────────
+// 06–08.12 бомбер прислал ~30 тыс. запросов кода прямо в /api/auth/request-code
+// с тысяч разных IP, на 383 чужих номера (мимо страницы входа: has-leads не звал).
+// Настоящий вход всегда сначала спрашивает /api/auth/has-leads либо регистрирует
+// клиента — там номер помечается. Запрос кода на непомеченный номер получает
+// обычный ответ «отправлено», но SMS не уходит: клиенту и сотрудникам разницы
+// нет, бомбер тоже не видит, что его отсекли. Страховка для своих (рестарт между
+// шагами, сбой has-leads на клиенте): пока «чужих» запросов мало, непомеченный
+// номер проверяется по amo, и если сделки есть — код уходит как обычно.
+const SMS_PREP_TTL_MS = 60 * 60 * 1000;
+const SMS_UNPREP_CHECKS_PER_HOUR = 10;  // проверок по amo для непомеченных номеров
+const SMS_GLOBAL_PER_HOUR = 40;         // потолок реальных кодов в час на всех (обычно 5–10 в сутки)
+const smsPrepared = new Map();          // phone -> ts пометки
+const smsUnprepChecks = [];             // ts проверок непомеченных номеров
+const smsGlobalSent = [];               // ts реально отправленных кодов
+let smsSilentCount = 0, smsSilentLogAt = 0;
+function markSmsPrepared(phone) {
+  if (!phone) return;
+  smsPrepared.set(phone, Date.now());
+  if (smsPrepared.size > 5000) {
+    const cut = Date.now() - SMS_PREP_TTL_MS;
+    for (const [k, t] of smsPrepared) if (t < cut) smsPrepared.delete(k);
+  }
+}
+function isSmsPrepared(phone) {
+  const t = smsPrepared.get(phone);
+  return !!t && Date.now() - t < SMS_PREP_TTL_MS;
+}
+function trimTs(arr, windowMs) {
+  const cut = Date.now() - windowMs;
+  while (arr.length && arr[0] < cut) arr.shift();
+  return arr.length;
+}
+function noteSmsSilent(phone, ip, why) {
+  smsSilentCount++;
+  if (Date.now() - smsSilentLogAt > 60000) {
+    console.log(`SMS SILENT: ${smsSilentCount} запрос(ов) кода без отправки за минуту; последний ${phone} ip=${ip} (${why})`);
+    smsSilentLogAt = Date.now();
+    smsSilentCount = 0;
+  }
+}
+async function smsMaySend(phone, ip) {
+  if (trimTs(smsGlobalSent, MS_1H) >= SMS_GLOBAL_PER_HOUR) return { ok: false, why: "общий потолок" };
+  if (isSmsPrepared(phone)) return { ok: true };
+  if (trimTs(smsUnprepChecks, MS_1H) >= SMS_UNPREP_CHECKS_PER_HOUR) return { ok: false, why: "непомеченный номер" };
+  smsUnprepChecks.push(Date.now());
+  try {
+    const leads = await getLeadsByPhone(phone);
+    if (Array.isArray(leads) && leads.length > 0) { markSmsPrepared(phone); return { ok: true }; }
+    return { ok: false, why: "нет сделок" };
+  } catch (e) {
+    return { ok: true }; // amo недоступна — своих не блокируем
+  }
+}
+
 function smsGate(req, res, next) {
   if (!sms.isEnabled()) {
     return res.status(404).send("Not found");
@@ -476,9 +531,12 @@ app.post("/api/auth/has-leads", async (req, res) => {
       return res.status(500).json({ success: false, message: "Не настроены переменные amoCRM" });
     }
     const leads = await getLeadsByPhone(phone);
-    return res.json({ success: true, hasLeads: Array.isArray(leads) && leads.length > 0 });
+    const hasLeads = Array.isArray(leads) && leads.length > 0;
+    if (hasLeads) markSmsPrepared(phone); // настоящий вход: код на этот номер можно слать
+    return res.json({ success: true, hasLeads });
   } catch (err) {
     console.error("HAS-LEADS ERROR:", err.message);
+    try { const p = sms.normalizePhone((req.body && req.body.phone) || ""); if (p.length >= 11) markSmsPrepared(p); } catch (_) {}
     // Не блокируем поток — если проверка упала, пусть SMS уйдёт по обычному пути
     return res.status(500).json({ success: false, message: "Ошибка проверки" });
   }
@@ -581,6 +639,7 @@ app.post("/api/auth/register", async (req, res) => {
         console.log(`BETA-LOYALTY: регистрация по промокоду ${promoCodeRaw} — ${bloyMask(pk)}, приветственные ${BLOY_REF_FRIEND}`);
       }
     } catch (_) {}
+    markSmsPrepared(phone); // сразу после регистрации страница просит код — amo-поиск может ещё не видеть сделку
     return res.json({
       success: true,
       contactId: result.contactId,
@@ -824,8 +883,15 @@ app.post("/api/auth/request-code", smsGate, async (req, res) => {
       return res.status(429).json({ success: false, message: `Подождите ${wait} с перед повторной отправкой` });
     }
 
+    const may = await smsMaySend(phone, ip);
+    if (!may.ok) {
+      // Бомбер или чужой номер: отвечаем как обычно, SMS не шлём (см. smsMaySend).
+      noteSmsSilent(phone, ip, may.why);
+      return res.json({ success: true, testMode: false });
+    }
+
     const code = sms.generateCode();
-    const result = await sms.sendCode(phone, code);
+    const result = await sms.sendCode(phone, code, ip);
 
     if (!result.ok) {
       return res.status(502).json({ success: false, message: result.error || "Не удалось отправить SMS" });
@@ -834,6 +900,8 @@ app.post("/api/auth/request-code", smsGate, async (req, res) => {
     // Учитываем в лимитах только успешно ушедшую SMS — чтобы ошибки sms.ru
     // не сжигали клиенту его квоту 3/10мин и 5/час.
     recordSmsSent(phone, ip);
+    smsGlobalSent.push(Date.now());
+    markSmsPrepared(phone); // повторная отправка с экрана кода — без новых проверок
 
     smsCodeStore.set(phone, {
       code,
