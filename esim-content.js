@@ -44,4 +44,31 @@ function pageFile(req, name) {
 // список стран — данные, а не код: читаем версию Петрова (по ней работают адреса voyomobile.ru/<страна>)
 const landsFile = () => (fs.existsSync(path.join(SITE_DIR, "esim-lands.json")) ? path.join(SITE_DIR, "esim-lands.json") : path.join(PUBLIC_DIR, "esim-lands.json"));
 
-module.exports = { jsonWatch, pageFile, onEsimHost, landsFile, SITE_DIR };
+// ── Поисковые настройки витрины (14.12.2026, Андрей: «дай Петрову доступ к canonical»).
+// Файл esim-site/esim-seo.json выкладывает Петров через esimdeploy — это данные, не код:
+//   canonical   — главный адрес витрины для поисковиков ("" = как было: voyotravel.ru/esim);
+//                 подставляется в НАШУ копию витрины (public/esim.html: voyotravel.ru/esim, visa-sc.ru/esim);
+//                 в своей esim-site/esim.html (voyomobile.ru и т.п.) он ставит canonical сам;
+//   indexVisaSc — true: страница visa-sc.ru/esim открыта для индексации; false (было): noindex.
+// Остальные адреса eSIM на visa-sc.ru (/esim/my, /esim/pay/… и т.д.) всегда noindex.
+const SEO_FILE = path.join(SITE_DIR, "esim-seo.json");
+const seo = jsonWatch(SEO_FILE, {});
+const SEO_URL = /^https:\/\/(visa-sc\.ru|voyomobile\.ru|voyomobile\.com|voyotravel\.ru|esim\.voyotravel\.ru)(\/[a-z0-9_\/-]*)?$/;
+const VSC_SITE_HOSTS = new Set(["visa-sc.ru", "www.visa-sc.ru"]);
+function seoCanonical() { const c = String((seo() || {}).canonical || ""); return SEO_URL.test(c) ? c : ""; }
+// заголовок X-Robots-Tag для запроса (раньше его ставил nginx на всё /esim* у visa-sc.ru)
+function robotsHeader(req) {
+  if (!VSC_SITE_HOSTS.has(String((req && req.hostname) || "").toLowerCase())) return null;
+  if ((seo() || {}).indexVisaSc === true && /^\/esim\/?$/.test(req.path || "")) return null;
+  return "noindex, follow";
+}
+// отдать страницу eSIM; в нашу копию витрины подставить canonical из настроек Петрова
+function sendPage(req, res, name) {
+  const f = pageFile(req, name), c = seoCanonical();
+  if (!c || name !== "esim.html" || f.startsWith(SITE_DIR + path.sep)) return res.sendFile(f);
+  let html;
+  try { html = fs.readFileSync(f, "utf8"); } catch (_) { return res.sendFile(f); }
+  res.type("html").send(html.replace(/<link rel="canonical" href="[^"]*"\s*\/?>/, '<link rel="canonical" href="' + c + '" />'));
+}
+
+module.exports = { jsonWatch, pageFile, onEsimHost, landsFile, SITE_DIR, seo, seoCanonical, robotsHeader, sendPage, SEO_URL };

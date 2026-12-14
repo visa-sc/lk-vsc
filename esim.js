@@ -1785,7 +1785,7 @@ function mount(app, opts) {
 
   app.get("/esim", (req, res) => {
     res.set("Cache-Control", "no-store, no-cache, must-revalidate");
-    res.sendFile(esimPage(req, "esim.html"));
+    esimContent.sendPage(req, res, "esim.html");   // canonical — из esim-site/esim-seo.json (Петров), 14.12
   });
 
   // Ценовые страницы: voyomobile.ru/67 — те же пакеты, но вместо 69 ₽ стоят 67 ₽.

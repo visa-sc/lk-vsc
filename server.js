@@ -106,6 +106,9 @@ app.use((req, res, next) => {
   res.set("Cache-Control", "no-cache");
   return res.sendFile(f);
 });
+// visa-sc.ru/esim*: noindex ставит приложение (до 14.12 — nginx); страницу /esim можно открыть
+// для поиска флагом indexVisaSc в esim-site/esim-seo.json (правит Петров через esimdeploy)
+app.use((req, res, next) => { const r = esimContent.robotsHeader(req); if (r) res.set("X-Robots-Tag", r); next(); });
 // ── Мост к движку переводов: прокси /translate/api/*, страницы /translate*, шлюз Anthropic
 // с белым списком моделей и суточным бюджетом, почта для движка. ДО express.json — нужны сырые тела.
 engineProxy.mountEarly(app, { getStaffFromReq: (req) => getStaffFromReq(req), sendMail: (o) => mail.sendMail(o), publicDir: path.join(__dirname, "public") });

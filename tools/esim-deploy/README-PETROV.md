@@ -121,6 +121,23 @@ cd ~/voyo-esim && rm -f REQUEST && git init -q && git add -A && git commit -qm "
 | `esim-bot-texts.json` | Тексты бота, см. ниже. |
 | `favicon.ico`, `favicon.svg`, `favicon-32/48/96/192/512.png`, `apple-touch-icon.png` | Значки voyomobile.ru и .com. Размеры строго как в имени, `apple-touch-icon` — 180×180. На voyotravel.ru свои значки, их этим не задеть. |
 | `esim-adm.html` | Админка dev.voyomobile.ru (во вкладке панели руководителей — копия Андрея). |
+| `esim-seo.json` | Поиск (с 14.12.2026): главный адрес витрины и индексация visa-sc.ru/esim, см. ниже. |
+
+### Поиск: canonical и индексация (esim-seo.json, с 14.12.2026)
+
+Файл — только настройки, не код. Сервер подхватывает его сам за 3 секунды, без перезапуска.
+
+```json
+{ "canonical": "https://visa-sc.ru/esim", "indexVisaSc": true, "note": "зачем поменял" }
+```
+
+- `canonical` — главный адрес витрины. Его получают страницы, которые выкладывает Андрей: voyotravel.ru/esim и visa-sc.ru/esim. Пустая строка — как было (voyotravel.ru/esim). Разрешены только https-адреса на visa-sc.ru, voyomobile.ru/.com, voyotravel.ru, esim.voyotravel.ru.
+- `indexVisaSc` — `true`: страница visa-sc.ru/esim открыта для поиска; `false`: закрыта (noindex), как было до 14.12. Остальные адреса /esim/… на visa-sc.ru (my, pay, account и т.д.) закрыты всегда.
+- Canonical на voyomobile.ru, .com и esim.voyotravel.ru ставит твоя `esim.html` (скрипт в начале страницы). Поменяй его там же, если главным делаешь visa-sc.ru/esim.
+- Страниц стран на visa-sc.ru нет (visa-sc.ru/esim/turkey ведёт на витрину). Canonical страниц стран voyomobile.ru/<страна> переносить на visa-sc.ru не надо, иначе они выпадут из поиска.
+- Карту сайта visa-sc.ru/sitemap.xml ведёт сайт mskcopy, у тебя к нему доступ есть.
+- Откат: `"canonical": "", "indexVisaSc": false` и `esimdeploy deploy`, или `esimdeploy rollback esim-seo.json`.
+
 
 ### Тексты бота
 

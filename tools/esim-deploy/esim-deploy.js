@@ -62,6 +62,9 @@ const FILES = {
   "esim-articles-3.json":  { dest: V + "/esim-articles-3.json", kind: "articles", what: "статьи, часть 3" },
   "esim-guides.json":      { dest: V + "/esim-guides.json", kind: "guides", what: "инструкции и сравнения voyomobile.ru/esim/<тема>" },
   "esim-bot-texts.json":   { dest: V + "/esim-bot-texts.json", kind: "bot", what: "тексты телеграм-бота @esimvoyo_bot" },
+  // 14.12.2026 (Андрей): поисковые настройки — canonical нашей копии витрины (voyotravel.ru/esim, visa-sc.ru/esim)
+  // и индексация visa-sc.ru/esim. Только данные, сервер читает их сам за 3 секунды (esim-content.js).
+  "esim-seo.json":         { dest: SITE + "/esim-seo.json", kind: "seo", what: "поиск: главный адрес витрины (canonical) и индексация visa-sc.ru/esim" },
 };
 // значки voyomobile.ru и .com (на voyotravel.ru — общие, их не трогаем)
 const ICON_DIMS = { "favicon-32.png": 32, "favicon-48.png": 48, "favicon-96.png": 96, "favicon-192.png": 192, "favicon-512.png": 512, "apple-touch-icon.png": 180 };
@@ -235,6 +238,19 @@ function validateImg(name, buf) {
   }
   return errs;
 }
+// esim-seo.json: { "canonical": "" | "https://visa-sc.ru/esim", "indexVisaSc": true|false }
+const SEO_URL = /^https:\/\/(visa-sc\.ru|voyomobile\.ru|voyomobile\.com|voyotravel\.ru|esim\.voyotravel\.ru)(\/[a-z0-9_\/-]*)?$/;
+function validateSeo(name, buf) {
+  const errs = utf8Errs(buf), j = parseJson(buf, errs);
+  if (!j) return errs;
+  if (typeof j !== "object" || Array.isArray(j)) return errs.concat(["нужен объект { \"canonical\": ..., \"indexVisaSc\": ... }"]);
+  for (const k of Object.keys(j)) if (k !== "canonical" && k !== "indexVisaSc" && k !== "note") errs.push("неизвестный ключ «" + k + "» (можно: canonical, indexVisaSc, note)");
+  if (j.canonical !== undefined && j.canonical !== "" && !(typeof j.canonical === "string" && SEO_URL.test(j.canonical)))
+    errs.push("canonical: полный адрес https:// на visa-sc.ru, voyomobile.ru/.com, voyotravel.ru или esim.voyotravel.ru, без ?параметров и #, строчными; пусто — как было");
+  if (j.indexVisaSc !== undefined && typeof j.indexVisaSc !== "boolean") errs.push("indexVisaSc: true или false без кавычек");
+  if (j.note !== undefined && typeof j.note !== "string") errs.push("note: просто текст-пометка");
+  return errs;
+}
 function validate(name, buf, ctx) {
   const k = FILES[name].kind;
   if (k === "html") return validateHtml(name, buf);
@@ -243,6 +259,7 @@ function validate(name, buf, ctx) {
   if (k === "articles" || k === "guides") return validateContent(name, buf, (ctx && ctx.others && ctx.others(name)) || {});
   if (k === "bot") return validateBot(name, buf);
   if (k === "img") return validateImg(name, buf);
+  if (k === "seo") return validateSeo(name, buf);
   return ["неизвестный вид файла"];
 }
 // имена статей и инструкций в остальных файлах — с учётом того, что выкладывается вместе
