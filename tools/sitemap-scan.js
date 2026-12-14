@@ -565,6 +565,12 @@ function main() {
 
 // Письмо о новом в структуре — чтобы изменение нельзя было не заметить.
 function notify(ch, snap) {
+  // 14.12.2026, по просьбе Андрея: смена фоновых задач (crontab) — служебная мелочь, которую мы сами
+  // заводим и снимаем; письмом о ней не дёргаем. На карте в «Изменениях структуры» она видна как прежде.
+  // Письмо — только когда появилась или пропала страница, раздел, домен или сервис.
+  const real = (x) => !/^задача /.test(String(x));
+  ch = { added: ch.added.filter(real), removed: ch.removed.filter(real) };
+  if (!ch.added.length && !ch.removed.length) return;
   let mail;
   try { mail = require(path.join(ROOTS.voyo, "mail.js")); } catch { return; }
   const li = (arr) => arr.map((x) => "<li>" + String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;") + "</li>").join("");
