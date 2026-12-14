@@ -197,7 +197,16 @@ async function run(opts) {
   // Что изменилось — пишем в лог и сохраняем в снимок, чтобы это было видно в разделе.
   let roster = { ext: cur.ext || EXT_FALLBACK, plExt: cur.plExt || PL_FALLBACK, live: false };
   try {
-    const fresh = await fetchRoster();
+    // 14.12.2026: в ночь на 14.12 АТС один раз отдала ПУСТОЙ справочник (через минуту — 43 добавочных),
+    // и в /vsc висело «Справочник АТС не ответил». Теперь три попытки с паузой 10/30 с и новой
+    // авторизацией; запасной список — только если АТС молчит все три раза.
+    let fresh = null, lastErr = null;
+    for (let attempt = 0; attempt < 3 && !fresh; attempt++) {
+      if (attempt) { await new Promise((s) => setTimeout(s, attempt === 1 ? 10000 : 30000)); _auth = { at: 0, key_id: null, key: null }; }
+      try { fresh = await fetchRoster(); }
+      catch (e) { lastErr = e; console.error("PBX справочник, попытка " + (attempt + 1) + ":", e && e.message); }
+    }
+    if (!fresh) throw lastErr || new Error("справочник не получен");
     const before = cur.ext || {};
     const added = Object.keys(fresh.ext).filter((n) => !before[n] || before[n] !== fresh.ext[n]);
     const removed = Object.keys(before).filter((n) => !fresh.ext[n]);

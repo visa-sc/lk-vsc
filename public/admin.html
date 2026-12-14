@@ -5396,12 +5396,29 @@
         // ВЕСЬ объём сделок, давший выручку месяца; ОРК — своя половина по городу.
         // Воронку amoCRM не используем: сделка по ней переезжает.
         const DEALKEY = { orkMsk: "msk", orkSpb: "spb", oo: "total" };
+        // 14.12.2026: месяца нет в KPI-листе Google (декабрь 2026 ведётся на платформе Кати), и колонка
+        // «Отдел продаж» стояла прочерком. Берём набранные контакты из того же месяца дашборда /vsc —
+        // сумму прошедших суток (по вчера включительно), как и остальные колонки текущего месяца.
+        const opFromDash = function (m) {
+          const sd = (j.opDash || {})[m.sheetMonth || m.month];
+          if (sd != null) return sd;
+          const dm = (vscData && vscData.months || []).find((x) => x && x.name === (m.sheetMonth || m.month));
+          if (!dm) return null;
+          const t = new Date(Date.now() + 3 * 3600 * 1000), tk = t.getUTCFullYear() * 10000 + (t.getUTCMonth() + 1) * 100 + t.getUTCDate();
+          let sum = 0, any = false;
+          (dm.days || []).forEach((d) => {
+            const mm = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(d.date || ""));
+            if (!mm || (+mm[3] * 10000 + +mm[2] * 100 + +mm[1]) >= tk || d.processed == null) return;
+            sum += Number(d.processed) || 0; any = true;
+          });
+          return any && sum > 0 ? sum : null;
+        };
         const baseOf = function (m, key) {
           const b = loadBase[m.sheetMonth || m.month] || {};
           // Первая линия: берём звонки САМОЙ первой линии (из amoCRM по её сотрудникам),
           // а не общую цифру АТС по компании из листа — иначе нагрузка завышена вдвое.
           if (key === "pl") { const pc = plFromPbx(m.mi, m.year) || (m.year === curY ? plCalls[String(m.mi)] : null); return (pc && pc.calls) ? pc.calls : null; }
-          if (key === "op") return b.contacts != null ? b.contacts : null;
+          if (key === "op") return b.contacts != null ? b.contacts : opFromDash(m);
           // С 2027 сервер отдаёт выручку городов по годам (cityRev.years).
           if (cityRev && cityRev.years && cityRev.years[m.year]) { const cy0 = (cityRev.years[m.year].months || {})[String(m.mi)], dk0 = DEALKEY[key]; return (cy0 && cy0.deals && dk0 && cy0.deals[dk0] != null) ? cy0.deals[dk0] : null; }
           const cm = cityRev && cityRev.months && cityRev.months[String(m.mi)];

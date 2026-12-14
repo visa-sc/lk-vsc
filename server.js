@@ -2190,7 +2190,23 @@ app.get("/admin/api/vsc/zarplata", requireAdmin, async (req, res) => {
     const curYmM = new Date(Date.now() + 3 * 3600 * 1000).toISOString().slice(0, 7);
     try { const pm = potok.warm() || {}; Object.keys(pm).forEach((n) => { const r = pm[n]; if (r && r.ym >= potok.FROM_YM && r.ym < curYmM && r.mgrAccrued != null) potokMgr[n] = r.mgrAccrued; }); } catch (_) {}
     const managerPay = Object.assign({}, zarplata.kateManagerPay(), potokMgr, loadMgrPay());
-    return res.json({ success: true, data: d, managerPay: managerPay, cityRevenue: withCityYears(loadCityRev()), loadBase: base, plCalls: plCalls, pbx: pbx.load() });
+    // 14.12.2026: месяца нет в KPI-листе Google (декабрь 2026 ведётся на платформе Кати) — набранные
+    // контакты для нагрузки отдела продаж берём из того же месяца дашборда (сумма прошедших суток).
+    const opDash = {};
+    try {
+      const t = new Date(Date.now() + 3 * 3600 * 1000), tk = t.getUTCFullYear() * 10000 + (t.getUTCMonth() + 1) * 100 + t.getUTCDate();
+      ((_vscCache && _vscCache.months) || []).forEach((m) => {
+        if (!m || !m.name || (base && base[m.name] && base[m.name].contacts != null)) return;
+        let sum = 0, any = false;
+        (m.days || []).forEach((dd) => {
+          const mm = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(dd.date || ""));
+          if (!mm || (+mm[3] * 10000 + +mm[2] * 100 + +mm[1]) >= tk || dd.processed == null) return;
+          sum += Number(dd.processed) || 0; any = true;
+        });
+        if (any && sum > 0) opDash[m.name] = sum;
+      });
+    } catch (_) {}
+    return res.json({ success: true, data: d, managerPay: managerPay, cityRevenue: withCityYears(loadCityRev()), loadBase: base, opDash: opDash, plCalls: plCalls, pbx: pbx.load() });
   } catch (e) {
     console.error("vsc zarplata:", e && e.message);
     return res.status(500).json({ success: false, message: "Не удалось прочитать зарплатную таблицу: " + (e && e.message) });
