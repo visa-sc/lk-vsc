@@ -3090,6 +3090,7 @@ function mount(app, opts) {
   function isTestChat(chat) {
     if (chat && ((chat.tgChatId && MUTE_TG.indexOf(String(chat.tgChatId)) >= 0) ||
       (chat.vid && MUTE_VID.indexOf(String(chat.vid).toLowerCase()) >= 0))) return true;   // спам, см. MUTE_TG
+    if (chat && mutedPhone(chat.contact)) return true;   // спам-номера, см. MUTE_PHONE
     const c = String((chat && chat.contact) || "").toLowerCase();
     if (!c) return false;
     const digits = c.replace(/\D/g, "");
@@ -3982,6 +3983,10 @@ function mount(app, opts) {
       const all = readJson(HELP_FILE, []);
       all.unshift(one); writeJson(HELP_FILE, all.slice(0, 2000));
       console.log("esim help: новое обращение", id, one.contact);
+      if (mutedPhone(one.contact)) {   // спам-номер (MUTE_PHONE): сохраняем, но без писем и SMS
+        console.log("esim help: номер в списке спама, письмо и SMS не шлём", id);
+        return res.json({ success: true, caseUrl: BASE_URL + "/esim/case/" + one.id });
+      }
       // Письмо короткое: подробности и скриншот смотрим в панели, раздел «Поддержка».
       support.queueMail({
         caseId: one.id,   // закроет сам до отправки — письмо не уйдёт
@@ -5370,6 +5375,13 @@ function mount(app, opts) {
   // (не по IP: мобильный IP общий у многих людей).
   const MUTE_TG = listEnv("ESIM_SUPPORT_MUTE_TG", "6157337146");
   const MUTE_VID = listEnv("ESIM_SUPPORT_MUTE_VID", "vehkqn40jw38ofj");
+  // 14.12.2026 (Андрей): номера из спам-заявок через форму («пишите в WhatsApp», в поле модели — номер).
+  // Писем и автоматических SMS по ним нет. Если у номера появится покупка, это уже клиент, и он не глушится;
+  // прислал почту — контакт станет почтой, и обращение пойдёт как обычно.
+  const MUTE_PHONE = listEnv("ESIM_SUPPORT_MUTE_PHONE", "79006028771,79202740656");
+  const mutedPhone = (contact) => { const d = String(contact || "").replace(/\D/g, "").replace(/^8(\d{10})$/, "7$1");
+    if (!d || MUTE_PHONE.indexOf(d) < 0 || /@/.test(String(contact || ""))) return false;
+    return !readJson(ORDERS_FILE, []).some((o) => String(o.phone || "").replace(/\D/g, "").slice(-10) === d.slice(-10) && o.status === "done"); };
   const digits = (p) => String(p || "").replace(/\D/g, "");
   function isTestOrder(o) {
     // 10.12.2026: код владельца переименован OWNER → OWNER989; старые заказы с OWNER тоже служебные
