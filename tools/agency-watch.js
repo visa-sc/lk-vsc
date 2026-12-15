@@ -32,6 +32,16 @@ function get(url, { resolveIp, timeout = 20000 } = {}) {
     rq.on("error", (e) => res({ st: 0, err: e.code || e.message, body: "" }));
   });
 }
+// переход на тот же адрес со слешем (/europe → /europe/) — не поломка: идём по редиректу в пределах vsc.agency
+async function getFollow(url) {
+  let r = await get(url);
+  for (let i = 0; i < 3 && r.st >= 300 && r.st < 400 && r.loc; i++) {
+    const next = new URL(r.loc, url);
+    if (!/(^|\.)vsc\.agency$/.test(next.hostname)) break;
+    r = await get(next.href);
+  }
+  return r;
+}
 async function dnsA(name) {
   const out = new Set();
   for (const u of [`https://dns.google/resolve?name=${name}&type=A`, `https://cloudflare-dns.com/dns-query?name=${name}&type=A`]) {
@@ -88,7 +98,7 @@ async function mail(subject, html) {
     let bad = 0;
     for (const [u, b] of Object.entries(B.pages)) {
       if (b.st !== 200) continue;
-      let r = await get(u); if (r.st !== 200) r = await get(u);
+      let r = await getFollow(u); if (r.st !== 200) r = await getFollow(u);
       const p = profile(r.body);
       const path = u.replace("https://vsc.agency", "") || "/";
       if (r.st !== 200) { problems.push(`vsc.agency${path}: ${r.st ? "ответ " + r.st : "не открывается (" + r.err + ")"}`); bad++; continue; }
