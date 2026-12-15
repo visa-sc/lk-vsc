@@ -12,6 +12,7 @@
 //   письмо Петрову на ap@spt1.ru (Андрею писем нет). Пока не исправлено — напоминание Петрову в личку раз в 3 часа (09–21 МСК).
 //   Исправлено — строка в комнату и в личку Петрову.
 //   node formwatch.js [--sweep] [--check] [--pages msk:/a/,msk:/b/]   (--check — только вывести, никому не писать)
+require("/var/www/voyo/node_modules/dotenv").config({ path: "/var/www/voyo/.env", quiet: true });   // настройки почты для mail.js
 const fs = require("fs"), path = require("path"), { execSync, execFileSync } = require("child_process");
 const STATE = "/root/look/formwatch.json";
 const LOCK = "/tmp/formwatch.lock";
