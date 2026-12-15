@@ -138,6 +138,18 @@ function esc(s) {
 // Плоский список «поле: значение» — один и тот же и для примечания, и для письма.
 function leadRows(lead) {
   const rows = [];
+  if (lead.answers) {
+    // Лид-форма Meta: сначала ответы анкеты — ради них менеджер и откроет примечание.
+    lead.answers.forEach(([q, a]) => rows.push([q, a]));
+    if (lead.name) rows.push(["Имя", lead.name]);
+    rows.push(["Телефон", lead.phoneDisplay]);
+    if (lead.email) rows.push(["Почта", lead.email]);
+    if (lead.campaign) rows.push(["Кампания", lead.campaign]);
+    if (lead.ad) rows.push(["Объявление", lead.ad]);
+    rows.push(["Заявка Meta", lead.metaId]);
+    rows.push(["Получена", lead.at]);
+    return rows;
+  }
   rows.push(["Source", lead.form === "spain-ga2" ? formTitles(lead.form)[0] : "visa-sc.com (English landing, Spain residency)"]);
   rows.push(["Form", FORM_TITLES[lead.form] || lead.form || "unknown"]);
   if (lead.name) rows.push(["Name", lead.name]);
@@ -194,6 +206,8 @@ const META_PAGES = {
   "spain-fb": { deal: "Заявка на ВНЖ Испании", page: "ВНЖ Испании: все преимущества жизни в Европе", url: "https://spain.visa-sc.com/fb", what: "ВНЖ Испании" },
   "usa-fb":   { deal: "Заявка на визу в США", page: "Виза в США от 3 дней, на срок до 10 лет", url: "https://visa-sc.com/usa/fb", what: "виза в США" },
   "uk-fb":    { deal: "Заявка на визу в Великобританию", page: "Виза в Великобританию от 3 рабочих дней", url: "https://visa-sc.com/britain/fb", what: "виза в Великобританию" },
+  // Лид-форма Meta (анкета внутри Instagram/Facebook, 15.12.2026): заявки забирает metaLeadAds.js.
+  "spain-lf": { deal: "Заявка на ВНЖ Испании", page: "ВНЖ Испании: лид-форма Meta с анкетой", url: "https://spain.visa-sc.com/fb", what: "ВНЖ Испании" },
   // Не Meta: анкета-фильтр под Google Ads (15.12.2026) — тот же питерский формат, тег Google Ads.
   "spain-ga2": { deal: "Заявка на ВНЖ Испании, анкета", page: "ВНЖ Испании: анкета-фильтр", url: "https://spain.visa-sc.com/ga2", what: "ВНЖ Испании", net: "Google Ads" }
 };
@@ -207,6 +221,7 @@ function isMetaVnj(lead) {
 function metaNetwork(lead) {
   const mp = metaPageOf(lead);
   if (mp && mp.net) return mp.net;
+  if (lead.net) return lead.net;           // лид-форма: площадку называет сама Meta (platform ig/fb)
   const u = lead.utm || {};
   if (/instagram/i.test(lead.referrer || "") || /^(instagram|ig)$/i.test(u.utm_source || "") ||
       /^ig$/i.test(u.site_source_name || "")) return "Instagram";
@@ -256,7 +271,9 @@ async function pushMetaVnjToAmo(lead, deps) {
   if (!leadId) throw new Error("не удалось создать сделку");
   try {
     await amoPost(`${baseUrl}/api/v4/leads/${leadId}/notes`, [{ note_type: "common", params: {
-      text: "Заявка с рекламы " + net + " — " + mp.url.replace("https://", "") + " (" + mp.what + ").\n" +
+      text: (lead.answers
+        ? "Квалифицированная заявка с " + net + ": лид-форма Meta, анкета пройдена (" + mp.what + ").\n"
+        : "Заявка с рекламы " + net + " — " + mp.url.replace("https://", "") + " (" + mp.what + ").\n") +
         leadRows(lead).map(([k, v]) => `${k}: ${v}`).join("\n") } }]);
   } catch (e) {
     console.error("VSCOM meta amo note:", e.message);
@@ -526,6 +543,17 @@ function mount(app, deps) {
     app.get("/admin/api/vscom-leads", deps.requireStaff, (req, res) => {
       res.json({ ok: true, leads: loadLeads().slice(-500).reverse() });
     });
+  }
+
+  // Лид-формы Meta (анкета внутри Instagram/Facebook) → amo тем же путём, что заявки сайта.
+  try {
+    const logged = new Set();
+    require("./metaLeadAds").start(deps, async (lead, d) => {
+      if (!logged.has(lead.metaId)) { logged.add(lead.metaId); try { saveLead(lead); } catch (_) {} }
+      return pushMetaVnjToAmo(lead, d);
+    });
+  } catch (e) {
+    console.error("META leadforms start:", e.message);
   }
 
   console.log(`VSCOM: /api/vscom-lead и /api/vscom-click смонтированы (amo=${AMO_ENABLED ? "вкл, тег " + AMO_TAG : "выкл"}, письма → ${LEADS_EMAIL})`);
