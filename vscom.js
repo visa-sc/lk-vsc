@@ -138,7 +138,7 @@ function esc(s) {
 // Плоский список «поле: значение» — один и тот же и для примечания, и для письма.
 function leadRows(lead) {
   const rows = [];
-  rows.push(["Source", "visa-sc.com (English landing, Spain residency)"]);
+  rows.push(["Source", lead.form === "spain-ga2" ? formTitles(lead.form)[0] : "visa-sc.com (English landing, Spain residency)"]);
   rows.push(["Form", FORM_TITLES[lead.form] || lead.form || "unknown"]);
   if (lead.name) rows.push(["Name", lead.name]);
   rows.push(["Phone", lead.phoneDisplay]);
@@ -151,6 +151,10 @@ function leadRows(lead) {
     if (lead.quiz.location) rows.push(["Quiz: currently in", lead.quiz.location]);
     if (lead.quiz.qualification) rows.push(["Quiz: degree / experience", lead.quiz.qualification]);
     if (lead.quiz.income) rows.push(["Quiz: remote income", lead.quiz.income]);
+    if (lead.quiz.incomeLevel) rows.push(["Анкета: доход в месяц", lead.quiz.incomeLevel]);
+    if (lead.quiz.price) rows.push(["Анкета: цена подходит", lead.quiz.price]);
+    if (lead.quiz.timing) rows.push(["Анкета: когда переезд", lead.quiz.timing]);
+    if (lead.quiz.contact) rows.push(["Анкета: связь", lead.quiz.contact]);
   }
   if (lead.order) {
     const o = lead.order;
@@ -189,7 +193,9 @@ const MA = {
 const META_PAGES = {
   "spain-fb": { deal: "Заявка на ВНЖ Испании", page: "ВНЖ Испании: все преимущества жизни в Европе", url: "https://spain.visa-sc.com/fb", what: "ВНЖ Испании" },
   "usa-fb":   { deal: "Заявка на визу в США", page: "Виза в США от 3 дней, на срок до 10 лет", url: "https://visa-sc.com/usa/fb", what: "виза в США" },
-  "uk-fb":    { deal: "Заявка на визу в Великобританию", page: "Виза в Великобританию от 3 рабочих дней", url: "https://visa-sc.com/britain/fb", what: "виза в Великобританию" }
+  "uk-fb":    { deal: "Заявка на визу в Великобританию", page: "Виза в Великобританию от 3 рабочих дней", url: "https://visa-sc.com/britain/fb", what: "виза в Великобританию" },
+  // Не Meta: анкета-фильтр под Google Ads (15.12.2026) — тот же питерский формат, тег Google Ads.
+  "spain-ga2": { deal: "Заявка на ВНЖ Испании, анкета", page: "ВНЖ Испании: анкета-фильтр", url: "https://spain.visa-sc.com/ga2", what: "ВНЖ Испании", net: "Google Ads" }
 };
 function metaPageOf(lead) {
   const f = String(lead.form || "");
@@ -199,6 +205,8 @@ function isMetaVnj(lead) {
   return !!metaPageOf(lead);
 }
 function metaNetwork(lead) {
+  const mp = metaPageOf(lead);
+  if (mp && mp.net) return mp.net;
   const u = lead.utm || {};
   if (/instagram/i.test(lead.referrer || "") || /^(instagram|ig)$/i.test(u.utm_source || "") ||
       /^ig$/i.test(u.site_source_name || "")) return "Instagram";
@@ -341,6 +349,7 @@ const MAIL_TITLES = {
   "usa-ga":   ["Заявка с visa-sc.com/usa (визы США)", "visa-sc.com/usa: заявка"],
   "spain-ga": ["Заявка с spain.visa-sc.com/ga (ВНЖ Испании)", "spain.visa-sc.com: заявка"],
   "spain":    ["Заявка с spain.visa-sc.com (ВНЖ Испании)", "spain.visa-sc.com: заявка"],
+  "spain-ga2": ["Заявка с spain.visa-sc.com/ga2 (ВНЖ Испании, анкета-фильтр, Google Ads)", "spain.visa-sc.com/ga2: анкета"],
   "spain-fb": ["Заявка с spain.visa-sc.com/fb (ВНЖ Испании, реклама Facebook/Instagram)", "spain.visa-sc.com/fb: заявка из Meta"],
   "usa-fb":   ["Заявка с visa-sc.com/usa/fb (виза в США, реклама Facebook/Instagram)", "visa-sc.com/usa/fb: заявка из Meta"],
   "uk-fb":    ["Заявка с visa-sc.com/britain/fb (виза в Великобританию, реклама Facebook/Instagram)", "visa-sc.com/britain/fb: заявка из Meta"],
@@ -416,7 +425,12 @@ function mount(app, deps) {
         citizenship: clean(b.quiz.citizenship, 60),
         location: clean(b.quiz.location, 60),
         qualification: clean(b.quiz.qualification, 60),
-        income: clean(b.quiz.income, 60)
+        income: clean(b.quiz.income, 60),
+        // анкета-фильтр spain.visa-sc.com/ga2 (15.12.2026)
+        incomeLevel: clean(b.quiz.incomeLevel, 60),
+        price: clean(b.quiz.price, 60),
+        timing: clean(b.quiz.timing, 60),
+        contact: clean(b.quiz.contact, 80)
       } : null,
       // Заявка с бразильских страниц ETA — это уже оформление, а не просто
       // «перезвоните»: тариф и данные путешественников менеджеру нужны сразу.
@@ -487,11 +501,13 @@ function mount(app, deps) {
       // данные. До конца дойдёт не каждый, но интерес уже проявлен.
       // view — открытие страницы живым браузером (раз за сессию), чтобы видеть
       // реальное число людей с рекламы, а не заходы серверов Google.
-      if (!["whatsapp", "telegram", "card", "phone", "form_start", "view"].includes(what)) return;
+      // quiz_disq — анкета ga2 отсеяла человека (note: на каком вопросе и что ответил).
+      if (!["whatsapp", "telegram", "card", "phone", "form_start", "view", "quiz_disq"].includes(what)) return;
       saveClick({
         at: new Date().toISOString(),
         messenger: what,
         form: clean(b.form, 40),
+        note: clean(b.note, 200) || undefined,
         page: clean(b.page, 400),
         referrer: clean(b.referrer, 400),
         utm: adsource.cleanTouch(b.utm) || {},
