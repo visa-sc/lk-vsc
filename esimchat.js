@@ -141,7 +141,7 @@ function findChat(id) { return loadChats().find((c) => c.id === String(id || "")
 function newChatId() { return crypto.randomBytes(4).toString("hex"); }
 
 // Сообщение от клиента: кладём в чат, отвечаем автоответом, письмо — в очередь
-function clientMessage({ id, text, page, ua, ip, contact, tgChatId, vid }) {
+function clientMessage({ id, text, page, ua, ip, contact, tgChatId, vid, owner }) {
   const list = loadChats();
   let chat = list.find((c) => c.id === id);
   if (!chat) {
@@ -161,6 +161,8 @@ function clientMessage({ id, text, page, ua, ip, contact, tgChatId, vid }) {
     else if (ph && !chat.contact) chat.contact = ph.slice(0, 20);
   }
   if (tgChatId) chat.tgChatId = String(tgChatId);   // ответ уйдёт человеку в телеграм
+  // вошедший в кабинет eSIM: переписка привязана к его почте и открывается на любом его устройстве (16.12.2026)
+  if (owner) chat.owner = String(owner).slice(0, 120);
   // браузер покупателя: по нему находим его заказы, даже если контакт не оставлен (12.10.2026)
   if (vid) chat.vid = String(vid).replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
   const clean = String(text || "").slice(0, 4000).trim();

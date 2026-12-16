@@ -4117,16 +4117,17 @@ function mount(app, opts) {
   app.post("/esim/api/chat/send", express.json({ limit: "64kb" }), (req, res) => {
     try {
       const b = req.body || {};
+      const owner = readSession(req) || "";
       const chat = support.clientMessage({
         id: String(b.cid || "").replace(/[^a-f0-9]/gi, "").slice(0, 12) || support.newChatId(),
-        text: b.text, page: b.page, contact: b.contact, vid: b.vid,
+        text: b.text, page: b.page, contact: b.contact || owner || undefined, vid: b.vid, owner: owner || undefined,
         ua: req.headers["user-agent"], ip: String(req.headers["x-forwarded-for"] || "").split(",")[0].trim(),
       });
       if (!chat) return res.status(400).json({ success: false });
       // в рабочее окно письмо уходит сразу, вне окна — ждёт своей очереди
       support.flushQueue(opts && opts.sendMail).catch(() => {});
       chatAutoAnswer(chat).catch(() => {});             // первая линия отвечает сама
-      res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-50), rated: !!chat.rate });
+      res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-80), rated: !!chat.rate });
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
   });
   // Обращение из телеграм-бота: тот же чат, но с привязкой к чату бота,
@@ -4153,10 +4154,18 @@ function mount(app, opts) {
   let _lastPeek = 0;
   app.get("/esim/api/chat/poll", (req, res) => {
     if (Date.now() - _lastPeek > 120000) { _lastPeek = Date.now(); support.pollMailbox().catch(() => {}); }
-    const chat = support.findChat(String(req.query.cid || ""));
+    let chat = support.findChat(String(req.query.cid || ""));
+    // Нет своего чата в этом браузере (иконка на экране, другой телефон), но человек вошёл
+    // в кабинет — открываем его последнюю переписку, как в мессенджере (16.12.2026).
+    // Только по привязке из сессии (owner), не по почте, которую кто-то вписал в текст.
+    if (!chat) {
+      const me = readSession(req);
+      if (me) chat = support.loadChats().filter((c) => c.owner === me && !c.tgChatId)
+        .sort((a, b) => (b.lastAt || b.ts || 0) - (a.lastAt || a.ts || 0))[0] || null;
+    }
     res.set("Cache-Control", "no-store");
     if (!chat) return res.json({ success: true, messages: [] });
-    res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-50) });
+    res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-80), rated: !!chat.rate });
   });
   // ── Оценка «Получилось решить вопрос?» ──
   // Спрашиваем один раз, когда переписка затихла на 6 часов и последнее слово за нами

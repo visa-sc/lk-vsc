@@ -66,6 +66,7 @@
       ovl.addEventListener("click", function (e) { if (e.target === ovl) close(); });
       document.body.appendChild(ovl);
     }
+    unfit();
     ovl.querySelector(".vsup-box").innerHTML = inner;
     ovl.classList.add("on");
     document.body.style.overflow = "hidden";
@@ -77,6 +78,7 @@
     ovl.classList.remove("on");
     document.body.style.overflow = "";
     stopPoll();
+    unfit();
     lkMenu(false);
   }
   // Внутри клиентского ЛК (рамка) меню кабинета перекрывало поле чата и кнопку
@@ -155,97 +157,235 @@
     });
   }
 
-  /* ── чат ── */
-  var CID_KEY = "voyo_chat_id";
-  var poll = null, lastCount = 0;
-  function cid() { try { return localStorage.getItem(CID_KEY) || ""; } catch (e) { return ""; } }
-  function setCid(v) { try { localStorage.setItem(CID_KEY, v); } catch (e) {} }
-  function stopPoll() { if (poll) { clearInterval(poll); poll = null; } }
+  /* ── чат ── 16.12.2026, Андрей: «возьми за основу наш чат с персоналом». Дизайн как у рабочего
+     чата (work.voyotravel.ru, «воздушный» вид): серый фон переписки, белые облака собеседника,
+     свои голубые справа, время внутри облака, плашки дней, парящее поле с круглой кнопкой-стрелкой.
+     История как в мессенджере: при открытии сразу видна прошлая переписка (из памяти браузера,
+     затем свежая с сервера); вошедшему в кабинет сервер отдаёт его переписку и на другом устройстве. */
+  var CID_KEY = "voyo_chat_id", CACHE_KEY = "voyo_chat_cache";
+  var poll = null, lastSig = "", chatBox = null, pending = [];
+  var CHAT_CSS = '' +
+'.vsup-ovl.vch-mode{padding:0;align-items:flex-end;}' +
+'@media(min-width:620px){.vsup-ovl.vch-mode{align-items:center;padding:16px;}}' +
+'.vsup-box.vch{padding:0;overflow:hidden;background:#f3f5f9;max-width:440px;width:100%;height:min(88vh,680px);max-height:none;' +
+  'border-radius:22px 22px 0 0;box-shadow:0 -10px 40px -12px rgba(16,24,40,.35);letter-spacing:-.003em;}' +
+'@media(min-width:620px){.vsup-box.vch{border-radius:22px;box-shadow:0 2px 6px rgba(16,24,40,.05),0 30px 70px -20px rgba(16,32,64,.45);}}' +
+'.vch-top{display:flex;align-items:center;gap:11px;padding:14px 14px 12px 16px;background:rgba(255,255,255,.94);' +
+  'border-bottom:1px solid rgba(17,24,39,.06);flex:none;}' +
+'.vch-av{width:38px;height:38px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;' +
+  'background:linear-gradient(135deg,#2aa6e0,#0a84c6);color:#fff;font-weight:800;font-size:15px;}' +
+'.vch-tt{flex:1;min-width:0;}' +
+'.vch-tt b{display:block;font-size:16px;line-height:1.2;color:#14181f;}' +
+'.vch-tt span{display:block;font-size:12.5px;color:#6e7787;margin-top:2px;}' +
+'.vch-tt span i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#34c759;margin-right:5px;vertical-align:1px;}' +
+'.vch-x{border:0;background:#f2f4f8;color:#6e7787;width:34px;height:34px;border-radius:50%;font-size:19px;line-height:34px;cursor:pointer;flex:none;padding:0;}' +
+'.vch-feed{flex:1 1 auto;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:12px 12px 6px;' +
+  'display:flex;flex-direction:column;gap:3px;}' +
+'.vch-day{align-self:center;margin:8px 0 6px;font-size:11.5px;font-weight:600;color:#5b6475;background:rgba(255,255,255,.9);' +
+  'padding:4px 12px;border-radius:999px;box-shadow:0 1px 2px rgba(16,24,40,.06),0 4px 12px -6px rgba(16,24,40,.18);}' +
+'.vch-m{max-width:84%;display:flex;flex-direction:column;}' +
+'.vch-m.me{align-self:flex-end;}' +
+'.vch-m.they{align-self:flex-start;}' +
+'.vch-m .who{font-size:12px;font-weight:700;color:#0a84c6;margin:6px 0 3px 4px;}' +
+'.vch-m .tx{font-size:15px;line-height:1.47;color:#14181f;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere;' +
+  'background:#fff;border-radius:18px;padding:8px 13px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06);}' +
+'.vch-m.they.first .tx{border-top-left-radius:6px;}' +
+'.vch-m.me .tx{background:linear-gradient(180deg,#e2f1ff 0%,#d4eafd 100%);box-shadow:0 1px 2px rgba(10,80,140,.08);}' +
+'.vch-m.me.first .tx{border-top-right-radius:6px;}' +
+'.vch-m.first{margin-top:6px;}' +
+'.vch-m .tx a{color:#0a6ea8;text-decoration:underline;word-break:break-all;}' +
+'.vch-m .mt{float:right;position:relative;top:6px;margin:0 -4px 0 10px;font-size:11px;line-height:1.45;color:#8d94a3;' +
+  'white-space:nowrap;-webkit-user-select:none;user-select:none;}' +
+'.vch-m.wait .mt{color:#b3b9c4;}' +
+'.vch-m.fail .mt{color:#e5484d;}' +
+'.vch-rate{display:flex;gap:6px;margin-top:8px;}' +
+'.vch-rate button{font:inherit;font-size:13px;font-weight:600;border:0;background:rgba(10,132,198,.09);color:#0a84c6;' +
+  'border-radius:999px;padding:6px 16px;cursor:pointer;}' +
+'.vch-send{flex:none;padding:6px 12px max(12px,env(safe-area-inset-bottom,0px));}' +
+'.vch-row{display:flex;align-items:flex-end;gap:6px;background:#fff;border-radius:26px;padding:5px 5px 5px 8px;' +
+  'border:1px solid rgba(17,24,39,.05);box-shadow:0 1px 2px rgba(16,24,40,.05),0 14px 34px -14px rgba(16,32,64,.32);transition:box-shadow .15s;}' +
+'.vch-row:focus-within{box-shadow:0 0 0 3px rgba(10,132,198,.14),0 14px 34px -14px rgba(16,32,64,.32);}' +
+'.vsup-box .vch-row textarea{flex:1 1 0;min-width:0;width:auto;background:transparent;border:0;box-shadow:none;border-radius:18px;' +
+  'padding:9px 8px;font:inherit;font-size:16px;line-height:22px;color:#14181f;resize:none;outline:none;height:40px;min-height:40px;max-height:132px;}' +
+'.vsup-box .vch-row textarea:focus{background:transparent;}' +
+'.vch-go{flex:0 0 40px;width:40px;height:40px;border:0;padding:0;border-radius:50%;cursor:pointer;' +
+  'background:linear-gradient(135deg,#2aa6e0 0%,#0a84c6 100%);box-shadow:0 8px 18px -10px rgba(10,132,198,.7);' +
+  'display:flex;align-items:center;justify-content:center;transition:filter .15s,opacity .15s;}' +
+'.vch-go:disabled{opacity:.45;cursor:default;}' +
+'.vch-note{font-size:11.5px;color:#8d94a3;text-align:center;margin:6px 0 0;}' +
+'.brand-vsc .vch-av{background:linear-gradient(135deg,#00a3d1,#007aa6);}';
 
-  function render(box, messages, rated) {
-    var log = box.querySelector("#vsupLog");
-    if (!log) return;
-    if (messages.length === lastCount) return;
-    lastCount = messages.length;
-    log.innerHTML = messages.map(function (m) {
+  function cid() { try { return localStorage.getItem(CID_KEY) || ""; } catch (e) { return ""; } }
+  function setCid(v) { try { if (v) localStorage.setItem(CID_KEY, v); } catch (e) {} }
+  function readCache() { try { var c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); return c && c.cid === cid() ? c : null; } catch (e) { return null; } }
+  function writeCache(messages, rated) { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ cid: cid(), messages: messages.slice(-80), rated: !!rated })); } catch (e) {} }
+  function stopPoll() { if (poll) { clearInterval(poll); poll = null; } }
+  function brandName() { return (window.VOYO_BRAND === "vsc" || document.body.classList.contains("brand-vsc")) ? "VSC mobile" : "VOYO mobile"; }
+  function escT(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function linkify(t) {
+    // Ссылки кликабельными целиком. 02.10.2026 клиент скопировал адрес новой eSIM
+    // только до переноса строки на дефисе («…?o=EA-») и увидел «ссылка устарела».
+    return t.replace(/https?:\/\/[^\s<]+/g, function (u) {
+      var clean = u.replace(/[.,;:!?)»]+$/, ""), tail = u.slice(clean.length);
+      return '<a href="' + clean + '" target="_blank" rel="noopener">' + clean + "</a>" + tail;
+    });
+  }
+  function hhmm(ts) { var d = new Date(ts || Date.now()); return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
+  var MON = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
+  function dayLabel(ts) {
+    var d = new Date(ts || Date.now()), t = new Date(); t.setHours(0, 0, 0, 0);
+    var x = new Date(d); x.setHours(0, 0, 0, 0);
+    var diff = Math.round((t - x) / 864e5);
+    if (diff === 0) return "Сегодня";
+    if (diff === 1) return "Вчера";
+    return d.getDate() + " " + MON[d.getMonth()] + (d.getFullYear() !== t.getFullYear() ? " " + d.getFullYear() : "");
+  }
+
+  function render(messages, rated) {
+    var box = chatBox, feed = box && box.querySelector("#vchFeed");
+    if (!feed) return;
+    var all = messages.concat(pending);
+    var sig = all.length + "|" + (rated ? 1 : 0) + "|" + all.map(function (m) { return (m.ts || 0) + (m.st || ""); }).join(",");
+    if (sig === lastSig) return;
+    lastSig = sig;
+    var nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+    var html = "", lastDay = "", prevFrom = "";
+    if (!all.length) {
+      html = '<div class="vch-day">' + dayLabel() + "</div>" +
+        '<div class="vch-m they first"><div class="who">' + brandName() + '</div><div class="tx">' +
+        "Здравствуйте! Напишите, что случилось или что подсказать. Обычно отвечаем за несколько минут. " +
+        "Можно закрыть окно: переписка сохранится здесь, а если вы указали почту, ответ придёт и туда." +
+        '<span class="mt">' + hhmm() + "</span></div></div>";
+    }
+    all.forEach(function (m) {
+      var day = dayLabel(m.ts);
+      if (day !== lastDay) { html += '<div class="vch-day">' + day + "</div>"; lastDay = day; prevFrom = ""; }
       var mine = m.from === "client";
-      var who = mine ? "" : '<span class="who">' + (m.from === "operator" ? "Оператор" : "VOYO mobile") + "</span>";
-      var text = String(m.text).replace(/[&<>]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]; });
-      // Ссылки — кликабельными целиком. 02.10.2026 клиент скопировал адрес новой eSIM
-      // только до переноса строки на дефисе («…?o=EA-») и увидел «ссылка устарела».
-      text = text.replace(/https?:\/\/[^\s<]+/g, function (u) {
-        var clean = u.replace(/[.,;:!?)»]+$/, ""), tail = u.slice(clean.length);
-        return '<a href="' + clean + '" target="_blank" rel="noopener">' + clean + "</a>" + tail;
-      });
+      var side = mine ? "me" : "they";
+      var first = side !== prevFrom;
+      prevFrom = side;
+      var who = !mine && first ? '<div class="who">' + (m.from === "operator" ? "Оператор поддержки" : brandName()) + "</div>" : "";
+      var st = m.st === "wait" ? " wait" : m.st === "fail" ? " fail" : "";
+      var time = m.st === "wait" ? "отправляется" : m.st === "fail" ? "не отправилось" : hhmm(m.ts);
       // вопрос об оценке: две кнопки, пока не ответили (ответ необязателен)
-      var rate = m.rate && !rated ? '<div class="vsup-rate"><button type="button" data-rate="y">Да</button><button type="button" data-rate="n">Нет</button></div>' : "";
-      return '<div class="vsup-m ' + (mine ? "me" : "they") + '">' + who + text + rate + "</div>";
-    }).join("");
-    Array.prototype.forEach.call(log.querySelectorAll("[data-rate]"), function (btn) {
-      btn.addEventListener("click", async function () {
+      var rate = m.rate && !rated ? '<div class="vch-rate"><button type="button" data-rate="y">Да</button><button type="button" data-rate="n">Нет</button></div>' : "";
+      html += '<div class="vch-m ' + side + (first ? " first" : "") + st + '">' + who +
+        '<div class="tx">' + linkify(escT(m.text)) + '<span class="mt">' + time + "</span>" + rate + "</div></div>";
+    });
+    feed.innerHTML = html;
+    Array.prototype.forEach.call(feed.querySelectorAll("[data-rate]"), function (btn) {
+      btn.addEventListener("click", function () {
         var wrap = btn.parentNode; wrap.innerHTML = "";
-        try {
-          await fetch("/esim/api/chat/rate", { method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ cid: cid(), v: btn.getAttribute("data-rate") }) });
-        } catch (e) {}
-        lastCount = -1;
+        fetch("/esim/api/chat/rate", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cid: cid(), v: btn.getAttribute("data-rate") }) }).catch(function () {});
+        var c = readCache(); if (c) writeCache(c.messages, true);
       });
     });
-    log.scrollTop = log.scrollHeight;
+    if (nearBottom || feed.getAttribute("data-init") !== "1") { feed.scrollTop = feed.scrollHeight; feed.setAttribute("data-init", "1"); }
+  }
+
+  // Открытая клавиатура на телефоне: окно чата занимает ровно видимую часть экрана,
+  // поле ввода стоит прямо над клавиатурой, переписка не уезжает под неё
+  function fitViewport() {
+    if (!chatBox || !ovl) return;
+    var vv = window.visualViewport;
+    var kb = vv && window.innerWidth < 620 && window.innerHeight - vv.height > 80;
+    if (kb) {
+      ovl.style.top = Math.round(vv.offsetTop) + "px"; ovl.style.bottom = "auto"; ovl.style.height = Math.round(vv.height) + "px";
+      chatBox.style.height = Math.round(vv.height) + "px"; chatBox.style.borderRadius = "0";
+    } else {
+      ovl.style.top = ""; ovl.style.bottom = ""; ovl.style.height = ""; chatBox.style.height = ""; chatBox.style.borderRadius = "";
+    }
+    var feed = chatBox.querySelector("#vchFeed"); if (feed) feed.scrollTop = feed.scrollHeight;
+  }
+  function unfit() {
+    if (window.visualViewport) { window.visualViewport.removeEventListener("resize", fitViewport); window.visualViewport.removeEventListener("scroll", fitViewport); }
+    if (ovl) { ovl.style.top = ""; ovl.style.bottom = ""; ovl.style.height = ""; ovl.classList.remove("vch-mode"); }
+    if (chatBox) { chatBox.style.height = ""; chatBox.style.borderRadius = ""; chatBox.classList.remove("vch"); }
+    chatBox = null;
   }
 
   function showChat() {
+    var css = document.getElementById("vch-css");
+    if (!css) { css = document.createElement("style"); css.id = "vch-css"; css.textContent = CHAT_CSS; document.head.appendChild(css); }
+    var initial = brandName().charAt(0);
     var box = open('' +
-'<div class="vsup-head"><h3>Чат с поддержкой</h3><button class="vsup-x" type="button">×</button></div>' +
-'<p class="vsup-sub">Напишите, что случилось. Оператор ответит здесь же — страницу можно закрыть и вернуться позже.</p>' +
-'<div class="vsup-log" id="vsupLog"></div>' +
-'<div class="vsup-row"><textarea id="vsupText" placeholder="Ваше сообщение"></textarea>' +
-'<button type="button" id="vsupSendChat">Отправить</button></div>' +
-'<div class="vsup-err" id="vsupChatErr"></div>');
-    box.querySelector(".vsup-x").addEventListener("click", close);
-    lastCount = -1;
+'<div class="vch-top"><div class="vch-av">' + initial + '</div>' +
+  '<div class="vch-tt"><b>Поддержка ' + brandName() + '</b><span><i></i>обычно отвечаем за несколько минут</span></div>' +
+  '<button class="vch-x" type="button" aria-label="Закрыть">×</button></div>' +
+'<div class="vch-feed" id="vchFeed"></div>' +
+'<div class="vch-send"><div class="vch-row"><textarea id="vsupText" rows="1" placeholder="Сообщение"></textarea>' +
+  '<button type="button" class="vch-go" id="vsupSendChat" aria-label="Отправить" disabled>' +
+  '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>' +
+  "</button></div></div>");
+    box.classList.add("vch");
+    ovl.classList.add("vch-mode");
+    chatBox = box; lastSig = ""; pending = [];
+    box.querySelector(".vch-x").addEventListener("click", close);
+
+    // сразу — прошлая переписка из памяти браузера, затем свежая с сервера
+    var cache = readCache();
+    render(cache ? cache.messages : [], cache && cache.rated);
 
     async function refresh() {
-      var id = cid(); if (!id) return;
+      var id = cid();
       try {
-        var r = await fetch("/esim/api/chat/poll?cid=" + encodeURIComponent(id));
+        var r = await fetch("/esim/api/chat/poll?cid=" + encodeURIComponent(id), { credentials: "same-origin" });
         var j = await r.json();
-        if (j && j.success) render(box, j.messages || [], j.rated);
+        if (j && j.success) {
+          if (j.cid && j.cid !== id) setCid(j.cid);    // своя переписка из кабинета на новом устройстве
+          if (j.cid) writeCache(j.messages || [], j.rated);
+          render(j.messages || [], j.rated);
+        }
       } catch (e) {}
     }
     refresh();
     stopPoll();
-    poll = setInterval(refresh, 5000);
+    poll = setInterval(function () { if (!document.hidden) refresh(); }, 5000);
+
+    var ta = box.querySelector("#vsupText"), go = box.querySelector("#vsupSendChat");
+    function grow() { ta.style.height = "40px"; ta.style.height = Math.min(132, Math.max(40, ta.scrollHeight)) + "px"; go.disabled = !ta.value.trim(); }
+    ta.addEventListener("input", grow);
 
     async function send() {
-      var ta = box.querySelector("#vsupText");
       var text = ta.value.trim();
       if (!text) return;
-      var btn = box.querySelector("#vsupSendChat");
-      btn.disabled = true; ta.value = "";
+      ta.value = ""; grow();
+      var mine = { from: "client", text: text, ts: Date.now(), st: "wait" };
+      pending.push(mine);
+      var c0 = readCache(); render(c0 ? c0.messages : [], c0 && c0.rated);
       try {
-        var r = await fetch("/esim/api/chat/send", { method: "POST", headers: { "Content-Type": "application/json" },
+        var r = await fetch("/esim/api/chat/send", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
           body: JSON.stringify({ cid: cid(), text: text, page: location.pathname + location.search,
-            vid: (function(){ try { return localStorage.getItem("voyo_vid") || ""; } catch (_) { return ""; } })() }) });
+            vid: (function () { try { return localStorage.getItem("voyo_vid") || ""; } catch (_) { return ""; } })() }) });
         var j = await r.json();
-        if (j && j.success) { setCid(j.cid); lastCount = -1; render(box, j.messages || []); }
+        if (!j || !j.success) throw new Error("fail");
+        pending = pending.filter(function (x) { return x !== mine; });
+        setCid(j.cid); writeCache(j.messages || [], j.rated);
+        render(j.messages || [], j.rated);
       } catch (e) {
-        box.querySelector("#vsupChatErr").textContent = "Не отправилось, попробуйте ещё раз.";
-        box.querySelector("#vsupChatErr").classList.add("on");
+        mine.st = "fail";
+        var c1 = readCache(); render(c1 ? c1.messages : [], c1 && c1.rated);
+        if (!ta.value) { ta.value = text; grow(); }      // текст не теряем — можно отправить ещё раз
+        pending = pending.filter(function (x) { return x !== mine; });
+        setTimeout(function () { var c2 = readCache(); lastSig = ""; render(c2 ? c2.messages : [], c2 && c2.rated); }, 2500);
       }
-      btn.disabled = false;
-      ta.focus();
     }
-    box.querySelector("#vsupSendChat").addEventListener("click", send);
-    box.querySelector("#vsupText").addEventListener("keydown", function (e) {
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); }
+    go.addEventListener("click", send);
+    ta.addEventListener("keydown", function (e) {
+      // на компьютере Enter отправляет, Shift+Enter — новая строка; на телефоне Enter — новая строка
+      var desk = window.matchMedia && window.matchMedia("(pointer:fine)").matches;
+      if (e.key === "Enter" && !e.isComposing && ((desk && !e.shiftKey) || e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); }
     });
-    setTimeout(function () { box.querySelector("#vsupText").focus(); }, 150);
+    if (window.visualViewport) { window.visualViewport.addEventListener("resize", fitViewport); window.visualViewport.addEventListener("scroll", fitViewport); }
+    // на компьютере курсор сразу в поле; на телефоне клавиатуру не открываем — сперва видна переписка
+    if (window.matchMedia && window.matchMedia("(pointer:fine)").matches) setTimeout(function () { ta.focus(); }, 150);
   }
 
   window.voyoSupport = { form: showForm, chat: showChat, close: close };
 
   // Кнопки на странице: data-vsup="form" | "chat"
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && ovl && ovl.classList.contains("on")) close(); });
   document.addEventListener("click", function (e) {
     var b = e.target.closest("[data-vsup]");
     if (!b) return;
