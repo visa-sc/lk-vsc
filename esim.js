@@ -3987,6 +3987,23 @@ function mount(app, opts) {
         console.log("esim help: номер в списке спама, письмо и SMS не шлём", id);
         return res.json({ success: true, caseUrl: BASE_URL + "/esim/case/" + one.id });
       }
+      // 16.12.2026 (Андрей): по контакту из формы не нашлось ни одной eSIM — людей не дёргаем. Человеку сразу
+      // ответ-шаблон на его странице обращения (ссылку он видит после отправки формы): пришлите почту или ник
+      // в Telegram. Ответит в чате на странице и найдётся заказ — дальше обычный путь с уведомлениями.
+      // Так отсекается спам «пишите в WhatsApp» (номер в поле модели, без покупок), и SMS на него не тратим.
+      let found = [];
+      try { found = await ordersByContact(one.contact, "", null); } catch (_) { found = []; }
+      if (!found.length) {
+        const fresh = readJson(HELP_FILE, []), rec = fresh.find((x) => x.id === one.id);
+        if (rec) {
+          rec.note = "Здравствуйте! Мы не нашли eSIM по указанному контакту. Напишите, пожалуйста, почту, на которую оформляли eSIM, " +
+            "или ваш ник в Telegram, и мы сразу её найдём. Написать можно в чат на этой странице или в наш Telegram-бот t.me/esimvoyo_bot. WhatsApp у нас нет.";
+          rec.answered = Date.now(); rec.noteBy = "робот"; rec.autoNoOrder = true;
+          writeJson(HELP_FILE, fresh);
+        }
+        console.log("esim help: по контакту eSIM не найдена, ответ шаблоном, письмо и SMS не шлём", id);
+        return res.json({ success: true, caseUrl: BASE_URL + "/esim/case/" + one.id });
+      }
       // Письмо короткое: подробности и скриншот смотрим в панели, раздел «Поддержка».
       support.queueMail({
         caseId: one.id,   // закроет сам до отправки — письмо не уйдёт
@@ -5378,7 +5395,7 @@ function mount(app, opts) {
   // 14.12.2026 (Андрей): номера из спам-заявок через форму («пишите в WhatsApp», в поле модели — номер).
   // Писем и автоматических SMS по ним нет. Если у номера появится покупка, это уже клиент, и он не глушится;
   // прислал почту — контакт станет почтой, и обращение пойдёт как обычно.
-  const MUTE_PHONE = listEnv("ESIM_SUPPORT_MUTE_PHONE", "79006028771,79202740656");
+  const MUTE_PHONE = listEnv("ESIM_SUPPORT_MUTE_PHONE", "79006028771,79202740656,79009048634");
   const mutedPhone = (contact) => { const d = String(contact || "").replace(/\D/g, "").replace(/^8(\d{10})$/, "7$1");
     if (!d || MUTE_PHONE.indexOf(d) < 0 || /@/.test(String(contact || ""))) return false;
     return !readJson(ORDERS_FILE, []).some((o) => String(o.phone || "").replace(/\D/g, "").slice(-10) === d.slice(-10) && o.status === "done"); };
