@@ -181,6 +181,8 @@ function onOperator(fn) { _onOperator = fn; }
 // 16.12.2026: клиент ответил на письмо робота поддержки (тема «… [#чат]», ответ на ящик сервера) — в его чат
 let _onClientMail = null;
 function onClientMail(fn) { _onClientMail = fn; }
+let _isCustomer = null;   // (почта) → true, если это наш покупатель (письма без номера дела)
+function isCustomerMail(fn) { _isCustomer = fn; }
 function operatorMessage(id, text, by) {   // by — кто ответил через ручки поддержки (Андрей Петров, 20.10.2026)
   const list = loadChats();
   const chat = list.find((c) => c.id === String(id || ""));
@@ -276,13 +278,22 @@ async function pollMailbox() {
       const since = new Date(Date.now() - 3 * 864e5);
       const uids = (await client.search({ since }, { uid: true })) || [];   // именно UID, не номера
       for (const uid of uids.slice(-30)) {
-        let subject = "", mid = "";
-        for await (const head of client.fetch(String(uid), { envelope: true }, { uid: true })) {
+        let subject = "", mid = "", from0 = "", date0 = 0;
+        for await (const head of client.fetch(String(uid), { envelope: true, internalDate: true }, { uid: true })) {
           subject = (head.envelope && head.envelope.subject) || "";
           mid = (head.envelope && head.envelope.messageId) || ("uid:" + uid);
+          from0 = String((((head.envelope && head.envelope.from) || [])[0] || {}).address || "").toLowerCase();
+          date0 = head.internalDate ? new Date(head.internalDate).getTime() : 0;
         }
-        const m = /#([0-9a-f]{6,12})/i.exec(subject);
-        if (!m) continue;                                       // чужое письмо — не трогаем
+        let m = /#([0-9a-f]{6,12})/i.exec(subject);
+        // 16.12.2026: письмо без номера дела — ответ покупателя на наше письмо (QR, корзина, возврат) или новое письмо.
+        // Берём только от тех, кто у нас покупал или начинал оплату (решает _isCustomer), и только пришедшие после
+        // включения (noIdSince), чтобы не разбирать заново старую почту. Остальное — чужое, не трогаем.
+        if (!m) {
+          if (!state.noIdSince) state.noIdSince = Date.now();
+          if (!_isCustomer || !from0 || date0 < state.noIdSince || ids.has(mid) || !_isCustomer(from0)) continue;
+          m = [null, ""];
+        }
         await client.messageFlagsAdd({ uid: String(uid) }, ["\\Seen"], { uid: true }).catch(() => {});
         if (ids.has(mid)) continue;                             // это письмо уже разбирали
         ids.add(mid);
@@ -304,9 +315,9 @@ async function pollMailbox() {
           if (!auto && body2 && _onClientMail) { try { _onClientMail(m[1], body2, fromAddr); done++; } catch (e) { console.error("esim support client mail:", e.message); } }
           continue;
         }
-        if (body2) { operatorMessage(m[1], body2, by); done++; }
+        if (body2 && m[1]) { operatorMessage(m[1], body2, by); done++; }
       }
-      writeJson(IMAP_STATE, { ids: Array.from(ids).slice(-1000) });
+      writeJson(IMAP_STATE, { ids: Array.from(ids).slice(-1000), noIdSince: state.noIdSince || Date.now() });
     } finally { lock.release(); }
   } catch (e) {
     console.error("esim support imap:", e.message);
@@ -319,4 +330,4 @@ async function pollMailbox() {
 }
 
 module.exports = { kateMode, supportTo, tellKate, mailWindowOpen, queueMail, attention, flushQueue, loadChats, saveChats, findChat, newChatId,
-  clientMessage, operatorMessage, botMessage, silentBot, onOperator, onClientMail, stripReply, pollMailbox, esc, mskDay, TO, AUTO_REPLY, BLACKOUT };
+  clientMessage, operatorMessage, botMessage, silentBot, onOperator, onClientMail, isCustomerMail, stripReply, pollMailbox, esc, mskDay, TO, AUTO_REPLY, BLACKOUT };

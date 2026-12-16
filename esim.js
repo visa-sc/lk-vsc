@@ -3139,7 +3139,7 @@ function mount(app, opts) {
     // только если робот выключен, упёрся в суточный лимит, сломался или сам решил, что случай критический.
     // Если в чате в последние 2 часа отвечал живой сотрудник — не встреваем, разговор ведёт он.
     const human = (chat.messages || []).some((m) => m.from === "operator" && m.by !== AGENT_NAME && Date.now() - m.ts < 2 * 3600e3);
-    if (!isTestChat(chat) && !human && agentLive()) {
+    if ((!isTestChat(chat) || agentTestOn()) && !human && agentLive()) {
       const c0 = support.findChat(chat.id) || chat;
       // «смотрю» — один раз на заход: робот второй линии в этом чате ещё не отвечал в последние 6 часов
       if (!(c0.agentAt && Date.now() - c0.agentAt < 6 * 3600e3)) support.botMessage(c0.id, AGENT_HOLD_TEXT, "escAt");
@@ -3153,6 +3153,9 @@ function mount(app, opts) {
     return support.attention(chat, why);
   }
   const agentLive = () => agent.on() && !agent.shadow();
+  // Сквозная проверка робота на своих проверочных чатах (16.12.2026): файл .esim/agent-test-until с меткой времени,
+  // после неё перестаёт действовать сам. Копии ответов на почту для проверочных чатов и так не уходят.
+  const agentTestOn = () => { try { return Number(fs.readFileSync(path.join(DIR, "agent-test-until"), "utf8")) > Date.now(); } catch (_) { return false; } };
   const AGENT_NAME = "Робот поддержки";
   const AGENT_HOLD_TEXT = "Смотрю вашу eSIM и переписку, отвечу здесь через пару минут.";
   // несколько сообщений подряд — одно дело: ждём 20 секунд тишины, потом отдаём роботу
@@ -4196,11 +4199,16 @@ function mount(app, opts) {
     }
     // 08.12.2026: ответ человека в чате на сайте дублируем клиенту письмом. Клиентка в Дубае 07.12 закрыла
     // сайт, и ответы оператора так и висели в чате, который она больше не открыла.
-    if (kind !== "operator" || !opts.sendMail) return;
+    // 16.12.2026: человек пишет письмами (последнее его сообщение пришло на почту) — почта единственный канал:
+    // шлём туда и ответы первой линии, и каждый ответ робота, ответ клиента вернётся в этот же чат по номеру в теме.
+    const lastClient = (chat.messages || []).filter((m) => m.from === "client").pop();
+    const mailCh = !!(chat.mailAt && lastClient && Math.abs(lastClient.ts - chat.mailAt) < 60e3);
+    if (mailCh && kind === "bot" && (text === support.AUTO_REPLY || text === AGENT_HOLD_TEXT)) return;
+    if ((kind !== "operator" && !mailCh) || !opts.sendMail) return;
     if (isTestChat(chat)) return;   // проверочные и спам-чаты: копию на почту не шлём
     const lastMsg = (chat.messages || []).slice(-1)[0] || {};
-    const byAgent = lastMsg.by === AGENT_NAME;
-    if (byAgent) {
+    const byAgent = lastMsg.by === AGENT_NAME || (mailCh && kind === "bot");
+    if (byAgent && !mailCh) {
       if (chat.agentMailAt && Date.now() - chat.agentMailAt < 2 * 3600e3) return;
       markChat(chat.id, { agentMailAt: Date.now() });
     }
@@ -4211,15 +4219,27 @@ function mount(app, opts) {
         to = normEmail((mine.find((o) => o.email) || {}).email || "");
       }
       if (!to) return console.log("esim support: копия ответа не ушла, почты клиента нет, чат", chat.id);
-      const body = "Здравствуйте! Ответ на ваш вопрос в чате на сайте:\n\n" + text +
-        "\n\nОтветить можно на это письмо или в том же чате на сайте.\n\nVOYO mobile";
+      const body = mailCh ? "Здравствуйте!\n\n" + text + "\n\nОтветить можно на это письмо.\n\nVOYO mobile"
+        : "Здравствуйте! Ответ на ваш вопрос в чате на сайте:\n\n" + text + "\n\nОтветить можно на это письмо или в том же чате на сайте.\n\nVOYO mobile";
       const viaBox = byAgent && process.env.SMTP_USER;
       const r = await opts.sendMail({ to, subject: "VOYO mobile: ответ поддержки" + (viaBox ? " [#" + chat.id + "]" : ""), text: body,
         replyTo: viaBox ? process.env.SMTP_USER : support.TO }).catch((e) => ({ ok: false, error: e.message }));
       console.log("esim support: копия ответа на почту", to, "чат", chat.id, r && r.ok === false ? "ОШИБКА " + r.error : "ок");
     })().catch((e) => console.error("esim support copy:", e.message));
   });
+  support.isCustomerMail((addr) => { const e = normEmail(addr); return !!e && readJson(ORDERS_FILE, []).some((o) => normEmail(o.email || "") === e); });
   support.onClientMail((id, text, from) => {
+    if (!id) {   // письмо без номера дела: в последний чат этого человека, иначе новый чат с его почтой
+      const e = normEmail(from);
+      const last = support.loadChats().filter((c) => normEmail((String(c.contact || "").match(/[^\s]+@[^\s]+/) || [])[0] || "") === e)
+        .sort((x, y) => (y.lastAt || y.ts || 0) - (x.lastAt || x.ts || 0))[0];
+      const chat = last ? support.clientMessage({ id: last.id, text }) : support.clientMessage({ id: support.newChatId(), text, page: "письмо на почту", contact: from });
+      if (!chat) return;
+      markChat(chat.id, { mailAt: Date.now() });
+      console.log("esim support: письмо клиента без номера дела в чат", chat.id);
+      chatAutoAnswer(chat).catch(() => {});
+      return;
+    }
     let chat = support.findChat(id);
     if (chat) chat = support.clientMessage({ id: chat.id, text });
     else {
@@ -4228,6 +4248,7 @@ function mount(app, opts) {
       chat = support.clientMessage({ id: support.newChatId(), text, page: caseLink(one.id), contact: from });
     }
     if (!chat) return;
+    markChat(chat.id, { mailAt: Date.now() });
     console.log("esim support: ответ клиента письмом в чат", chat.id);
     chatAutoAnswer(chat).catch(() => {});
   });
@@ -5131,7 +5152,7 @@ function mount(app, opts) {
   const ABANDON_MAX_MS = 36 * 3600 * 1000;   // старее — догонять уже неловко
   const ABANDON_PROMO = String(process.env.ESIM_ABANDON_PROMO || "BONUS10").toUpperCase();
   const ABANDON_TO = process.env.ESIM_ABANDON_TO || "director@visa-sc.ru";
-  const HELP_WA = "https://wa.me/79299435150";
+  // 16.12.2026 (Андрей): WhatsApp из писем убран, у поддержки его нет — только чат, бот и почта
   // Telegram помощи по eSIM — наш бот (кнопка «Поддержка»), а не @vsc_operator визового центра: там eSIM не
   // отвечают (21.10.2026: клиентка писала туда с 9.10 без ответа). Решение Андрея.
   const HELP_TG = "https://t.me/" + (process.env.ESIM_TG_USERNAME || "esimvoyo_bot");
@@ -5178,13 +5199,12 @@ function mount(app, opts) {
         '<p style="font-size:13.5px;line-height:1.6;color:#3a4356;margin:0 0 14px">Оплата картой российского банка или по СБП, ' +
         'QR-код придёт сразу после оплаты. Интернет включится за минуту.</p>' +
         '<p style="font-size:13.5px;line-height:1.6;color:#3a4356;margin:0 0 6px">Если возникли сложности — напишите нам, поможем: ' +
-        '<a href="' + HELP_WA + '" style="color:#3589bd;font-weight:600">WhatsApp</a> · ' +
-        '<a href="' + HELP_TG + '" style="color:#3589bd;font-weight:600">Telegram</a></p>' +
+        '<a href="' + HELP_TG + '" style="color:#3589bd;font-weight:600">Telegram-бот</a> или ответьте на это письмо</p>' +
         '<p style="font-size:12px;color:#a6adbd;margin:18px 0 0">VOYO mobile · интернет в поездке</p></div>',
       text: title + "\n\n" + (o.label || "eSIM") + (price ? " · " + price : "") + "\n" + lead +
         "\n\nПромокод на −10%: " + ABANDON_PROMO + " (разовый" + (disc ? ", пакет выйдет в " + disc : "") + ")" +
         "\nОплатить: " + link +
-        "\n\nЕсли возникли сложности, напишите нам: WhatsApp " + HELP_WA + " · Telegram " + HELP_TG,
+        "\n\nЕсли возникли сложности, напишите нам: Telegram-бот " + HELP_TG + " или ответьте на это письмо",
     };
   }
 

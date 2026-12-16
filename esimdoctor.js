@@ -144,12 +144,18 @@ function dossier({ messages, orders, states, ua, ip, country, tried }) {
   (states || []).forEach((s, i) => {
     const o = s.o || {};
     const packs = (s.u && s.u.packages) || [];
+    // 16.12.2026: удалённую eSIM с закончившимся пакетом робот советовал «поставить заново» — профиль уже закрыт.
+    const today = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+    const gone = packs.length > 0 && packs.every((p) => p.expired || (p.expiresAt && String(p.expiresAt).slice(0, 10) < today) ||
+      (Number(p.totalMb) > 0 && Number(p.usedMb || 0) >= Number(p.totalMb) - 1));
     L.push("  " + (i + 1) + ") " + (o.label || "eSIM") +
       ", куплен " + new Date(o.paidAt || o.ts || Date.now()).toLocaleDateString("ru-RU") +
       ", поставщик " + (o.src || "?") +
       "; профиль скачан на телефон: " + (s.installed ? "да" + (s.u && s.u.eid ? " (" + dev(s.u.eid) + ")" : "") : "нет") +
       (s.u && s.u.suspended ? "; ПРИОСТАНОВЛЕН У ПОСТАВЩИКА" : "") +
-      (s.u && s.u.deleted ? "; статус профиля DELETED: eSIM удалена с телефона, пакет цел, ставится заново по тому же QR на том же телефоне" : ""));
+      (s.u && s.u.deleted ? (gone ? "; статус профиля DELETED, а пакет израсходован или срок истёк: ставить заново и продлевать нельзя, нужен новый пакет"
+        : "; статус профиля DELETED: eSIM удалена с телефона, пакет цел, ставится заново по тому же QR на том же телефоне") : "") +
+      (gone ? "; ПАКЕТ ЗАКОНЧИЛСЯ (трафик израсходован или срок истёк)" : ""));
     // каждый пакет на профиле отдельно: основной и продления бывают на разные страны
     // где пакет работает — по данным поставщика; страны, которой нет в списке, пакет не покрывает
     const cc = (s.u && s.u.countries) || [];
@@ -162,7 +168,7 @@ function dossier({ messages, orders, states, ua, ip, country, tried }) {
       L.push("     • " + (p.name || "пакет") + ": " +
         (p.activatedAt ? "начат " + String(p.activatedAt).slice(0, 10) : "ещё не начат") +
         ", израсходовано " + Math.round(p.usedMb || 0) + " из " + Math.round(p.totalMb || 0) + " МБ" +
-        (p.expiresAt ? ", до " + String(p.expiresAt).slice(0, 10) : "") + (p.expired ? ", ИСТЁК" : ""));
+        (p.expiresAt ? ", до " + String(p.expiresAt).slice(0, 10) : "") + (p.expired || (p.expiresAt && String(p.expiresAt).slice(0, 10) < today) ? ", ИСТЁК" : ""));
     });
   });
   if (eids.length > 1) L.push("  ВАЖНО: его eSIM скачаны на " + eids.length + " РАЗНЫХ устройства (у каждого телефона свой чип eSIM). Значит, это не один телефон: скорее всего, часть eSIM стоит у его спутника. Не говори, что все они у него на телефоне.");
