@@ -536,7 +536,7 @@ async function priceFor(chatId, p) {
   const j = await api("post", "/esim/api/price", {
     productId: p.id, promo: st.promo || "", ref: st.ref || "", email: st.email || "",
     tgChatId: String(chatId), useBalance: !!st.useBalance, qty: qtyOf(st),
-  });
+  }, { "x-tg-secret": hookSecret() });
   if (j && j.success) return j;
   if (qtyOf(st) > 1) setState(chatId, { qty: 1 });
   return { listPrice: p.priceRub, total: p.priceRub, grandTotal: p.priceRub, qty: 1, discountRub: 0, balanceCanUse: 0 };
@@ -1106,7 +1106,7 @@ async function onText(chatId, text) {
     const j = await api("post", "/esim/api/price", {
       productId: st.productId, promo: code, ref: st.ref || "", email: st.email || "",
       tgChatId: String(chatId), useBalance: !!st.useBalance,
-    });
+    }, { "x-tg-secret": hookSecret() });
     if (j && j.promoOk) {
       setState(chatId, { promo: code, step: null });
       await send(chatId, "Промокод принят: −" + RU(j.discountRub) + " ₽");
@@ -1153,7 +1153,7 @@ async function onText(chatId, text) {
 
   // Промокод человек может просто прислать сообщением
   if (/^[A-Z0-9]{4,20}$/.test(t.toUpperCase()) && !/^\d+$/.test(t) && st.productId) {
-    const j = await api("post", "/esim/api/price", { productId: st.productId, promo: t.toUpperCase(), email: st.email || "" });
+    const j = await api("post", "/esim/api/price", { productId: st.productId, promo: t.toUpperCase(), email: st.email || "" }, { "x-tg-secret": hookSecret() });
     if (j && j.promoOk) {
       setState(chatId, { promo: t.toUpperCase() });
       await send(chatId, "Промокод принят: −" + RU(j.discountRub) + " ₽");

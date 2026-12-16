@@ -3229,7 +3229,9 @@ function mount(app, opts) {
   const GBs = (mb) => (Math.round(mb / 102.4) / 10).toString().replace(".", ",");
   async function orderStates(mine) {
     const out = [];
-    for (const o of mine.slice(0, 6)) {
+    // 16.12.2026: аннулированные к поставщику не спрашиваем (там профиль ещё «скачан») и в лимит 6 не считаем
+    for (const o of mine.filter((x) => x.annulledAt)) out.push({ o, u: null, annulled: true, installed: false, active: false, total: 0, left: 0, expired: false });
+    for (const o of mine.filter((x) => !x.annulledAt).slice(0, 6)) {
       let u = null;
       try { u = await providerFor(o.mmOrderId).getUsage(o.mmOrderId); } catch (_) {}
       const packs = (u && u.packages) || [];
@@ -5199,6 +5201,8 @@ function mount(app, opts) {
         '<p style="color:#8b93a5;font-size:14px;margin:0 0 16px">' + esc(label) + '</p>' +
         '<p style="font-size:14.5px;line-height:1.6;margin:0 0 10px">Ваша eSIM подключилась к сети, но интернет через неё пока не шёл. Обычно дело в одной настройке:</p>' +
         '<ol style="font-size:14.5px;line-height:1.6;margin:0 0 14px;padding-left:20px">' + NO_NET_STEPS.map((s) => "<li>" + esc(s) + "</li>").join("") + '</ol>' +
+        // картинка переключателя для iPhone и Android (16.12.2026, пункт 10: «включите роуминг данных» понятно не всем)
+        '<p style="margin:0 0 14px;text-align:center"><img src="' + BASE_URL + '/esim_roaming.png" width="300" alt="Где включить «Роуминг данных» на iPhone и Android" style="width:300px;max-width:100%;height:auto;border-radius:14px;border:0"></p>' +
         '<p style="font-size:13.5px;line-height:1.6;color:#3a4356;margin:0 0 14px">Интернет уже работает: просто не обращайте внимания. Не помогло: напишите в чат на странице eSIM, поможем.</p>' +
         '<p style="margin:0 0 16px"><a href="' + item.myUrl + '" style="display:inline-block;background:#3589bd;color:#fff;text-decoration:none;font-weight:700;font-size:15px;padding:12px 20px;border-radius:12px">Открыть мою eSIM</a></p>' +
         '<p style="font-size:13px;color:#8b93a5;margin:0">Все ваши eSIM: <a href="' + acc + '" style="color:#3589bd">личный кабинет</a></p>' +
@@ -6777,7 +6781,7 @@ function mount(app, opts) {
     label: o.label, email: o.email || null, phone: o.phone || null, priceRub: o.payTotalRub || o.priceRub, promo: o.promoCode || null,
     via: o.tgChatId ? "бот" : "сайт", brand: o.brand || "voyo", supplier: o.src || null, iccid: o.iccid || null,
     qrPage: !!o.myUrl, clientRefundRub: supClientRefund(o), supplierRefund: o.supplierRefund ? { state: o.supplierRefund.state, usd: o.supplierRefund.refundedUsd || null,
-      at: o.supplierRefund.refundedAt || o.supplierRefund.asked || null, mailedAt: o.supplierRefund.mailedAt || null } : null, annulled: o.annulledAt ? o.annulResult || true : null,
+      at: o.supplierRefund.refundedAt || o.supplierRefund.asked || null, mailedAt: o.supplierRefund.mailedAt || null } : null, annulled: o.annulledAt ? "АННУЛИРОВАНА, не работает (" + (o.annulResult || "") + ")" : null,
     replacedFrom: (o.replacedFrom || []).length || 0, qrMail: o.qrMailErr ? "не ушло: " + o.qrMailErr : o.qrMailAt ? "ушло" : null,
     providerOrder: o.mmOrderId || null, giftFor: o.giftFor || null, payRub: o.giftFor ? 0 : Number(o.priceRub || 0),
     cardRefund: o.cardRefund ? { rub: o.cardRefund.rub, asked: o.cardRefund.askedAt, sentToKate: o.cardRefund.sentAt || null, done: o.cardRefund.doneAt || null } : null });
@@ -6788,9 +6792,16 @@ function mount(app, opts) {
   }
   async function supStates(mine, raw) {
     const st = raw || await orderStates(mine).catch(() => []);
-    return st.map((x) => ({ order: x.o.id, installed: x.installed, active: x.active, expired: x.expired,
-      totalGb: Math.round(x.total / 102.4) / 10, leftGb: Math.round(x.left / 102.4) / 10,
-      deleted: !!(x.u && x.u.deleted), profile: (x.u && (x.u.profileStatus || x.u.status)) || null }));
+    // 16.12.2026 (Андрей): аннулированную робот назвал «скачана, не начата» — у поставщика профиль ещё виден.
+    // Итог для клиента теперь в одном поле forClient, аннулированная никогда не «активна».
+    return st.map((x) => {
+      const ann = !!x.o.annulledAt;
+      const forClient = ann ? "АННУЛИРОВАНА, не работает" : x.expired ? "срок истёк" : (x.total > 0 && x.left <= 0) ? "трафик закончился" :
+        (x.u && x.u.deleted) ? "удалена с телефона" : x.active ? "работает" : x.installed ? "установлена, пакет ещё не начат" : "ещё не установлена";
+      return { order: x.o.id, label: x.o.label, forClient, annulled: ann, installed: ann ? false : x.installed, active: ann ? false : x.active, expired: x.expired,
+        totalGb: Math.round(x.total / 102.4) / 10, leftGb: Math.round(x.left / 102.4) / 10,
+        deleted: !!(x.u && x.u.deleted), profile: (x.u && (x.u.profileStatus || x.u.status)) || null };
+    });
   }
   const waitingChat = (c) => {
     const ms = c.messages || [];

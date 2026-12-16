@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 560" width="320" height="560" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif">
+  <!-- «Роуминг данных» для линии eSIM: схема экранов настроек iPhone и Android.
+       Вертикально, чтобы на телефоне читалось без увеличения (16.12.2026, пункт 10 бэклога) -->
+  <rect width="320" height="560" rx="20" fill="#f3f6fa"/>
+  <!-- iPhone -->
+  <text x="18" y="30" font-size="15" font-weight="700" fill="#14181f">iPhone</text>
+  <text x="18" y="49" font-size="11.5" fill="#6e7787">Настройки › Сотовая связь › линия eSIM</text>
+  <rect x="12" y="60" width="296" height="196" rx="16" fill="#fff" stroke="#e3e8ef"/>
+  <text x="28" y="92" font-size="13.5" fill="#14181f">Включить эту линию</text>
+  <rect x="248" y="77" width="44" height="26" rx="13" fill="#34c759"/><circle cx="279" cy="90" r="11" fill="#fff"/>
+  <line x1="28" y1="112" x2="292" y2="112" stroke="#eef1f5"/>
+  <rect x="20" y="120" width="280" height="52" rx="13" fill="#eaf5ff" stroke="#0a84c6" stroke-width="2"/>
+  <text x="30" y="143" font-size="14" font-weight="700" fill="#0b4f78">Роуминг данных</text>
+  <text x="30" y="161" font-size="11" fill="#0a84c6">включите в поездке</text>
+  <rect x="248" y="133" width="44" height="26" rx="13" fill="#34c759"/><circle cx="279" cy="146" r="11" fill="#fff"/>
+  <line x1="28" y1="182" x2="292" y2="182" stroke="#eef1f5"/>
+  <text x="28" y="206" font-size="13.5" fill="#14181f">Голос и данные</text>
+  <text x="292" y="206" font-size="13" fill="#8d94a3" text-anchor="end">LTE ›</text>
+  <line x1="28" y1="222" x2="292" y2="222" stroke="#eef1f5"/>
+  <text x="28" y="244" font-size="12" fill="#6e7787">Сотовые данные → выберите линию eSIM</text>
+  <!-- Android -->
+  <text x="18" y="292" font-size="15" font-weight="700" fill="#14181f">Android</text>
+  <text x="18" y="311" font-size="11.5" fill="#6e7787">Настройки › Подключения › Мобильные сети</text>
+  <rect x="12" y="322" width="296" height="176" rx="16" fill="#fff" stroke="#e3e8ef"/>
+  <rect x="20" y="332" width="280" height="52" rx="13" fill="#eaf5ff" stroke="#0a84c6" stroke-width="2"/>
+  <text x="30" y="355" font-size="14" font-weight="700" fill="#0b4f78">Роуминг данных</text>
+  <text x="30" y="373" font-size="11" fill="#0a84c6">включите в поездке</text>
+  <rect x="248" y="345" width="44" height="26" rx="13" fill="#3e82f7"/><circle cx="279" cy="358" r="11" fill="#fff"/>
+  <line x1="28" y1="394" x2="292" y2="394" stroke="#eef1f5"/>
+  <text x="28" y="418" font-size="13.5" fill="#14181f">Диспетчер SIM-карт</text>
+  <text x="28" y="437" font-size="11.5" fill="#6e7787">Мобильные данные → линия eSIM</text>
+  <line x1="28" y1="452" x2="292" y2="452" stroke="#eef1f5"/>
+  <text x="28" y="472" font-size="11" fill="#6e7787">Xiaomi, Pixel: Настройки › SIM-карты</text>
+  <text x="28" y="488" font-size="11" fill="#6e7787">и мобильные сети › линия eSIM</text>
+  <text x="160" y="526" font-size="11.5" font-weight="600" fill="#14181f" text-anchor="middle">Только для линии eSIM.</text>
+  <text x="160" y="544" font-size="11.5" fill="#6e7787" text-anchor="middle">На основной симке роуминг данных не включайте</text>
+</svg>
