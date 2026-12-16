@@ -1548,7 +1548,10 @@ function samePhone(a, b) {
 function esimsOfPhone(phone) {
   if (!phone) return [];
   return readJson(ORDERS_FILE, [])
-    .filter((o) => o.status === "done" && o.mmOrderId && !o.email && samePhone(o.phone, phone))
+    // куплено в боте на этот номер ИЛИ оплачено из клиентского ЛК с этим телефоном
+    // (сам заказ, а не вся почта, которую в нём вписали: она не подтверждена)
+    .filter((o) => o.status === "done" && o.mmOrderId &&
+      ((!o.email && samePhone(o.phone, phone)) || (o.lkPhone && samePhone(o.lkPhone, phone))))
     .map((o) => ({
       label: o.label, ts: o.ts, priceRub: o.priceRub, topup: !!o.parentOrderId,
       // относительная ссылка (аудит 17.11.2026): клиент остаётся на том сайте, где открыл кабинет
@@ -2570,10 +2573,14 @@ function mount(app, opts) {
     }
     const parentOrderId = b.parent ? String(b.parent).slice(0, 40) : null;
     if (parentOrderId && !checkSig(parentOrderId, b.t)) return res.status(403).json({ success: false });
-    // Купил из клиентского ЛК — запоминаем связку телефон → почта, чтобы в
-    // разделе «Мои eSIM» больше не спрашивать почту
+    // Купил из клиентского ЛК — запоминаем телефон кабинета В ЗАКАЗЕ. Связку
+    // телефон → почта здесь НЕ пишем: почту вводят руками, она ничем не
+    // подтверждена, и до 16.12.2026 так можно было вписать чужую почту, нажать
+    // «Оплатить» (не платя) и увидеть в «Моих eSIM» чужие eSIM с QR. Теперь почта
+    // заказа попадает в кабинет, только когда заказ ОПЛАЧЕН и выдан (lkEmails).
     let fromLk = !!b.embed;                    // витрина открыта внутри визового ЛК (?embed=1)
-    try { const lk = await lkEmails(req); if (lk) { bindLk(lk.phone, email); fromLk = true; } } catch (_) {}
+    let lkPhone = null;
+    try { const lk = await lkClientOnly(req); if (lk) { lkPhone = lk.phone; fromLk = true; } } catch (_) {}
     try {
       const [cat, rate] = await Promise.all([getCatalog(false), usdRate()]);
       let found = findProduct(cat, String(b.productId || ""));
@@ -2621,6 +2628,7 @@ function mount(app, opts) {
         lang: tgChatId ? null : adsource.readLang(req, b),   // язык телефона покупателя
         vid: tgChatId ? null : (String(b.vid || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || null),   // для воронки сайта
         fromLk: tgChatId ? undefined : (fromLk || undefined),   // канал «Личный кабинет VOYO» в панели
+        lkPhone: tgChatId ? undefined : (lkPhone || undefined),  // телефон кабинета: почта заказа видна в ЛК после оплаты
         // Домен покупки: ссылка с QR должна вести туда же, иначе счётчик Метрики
         // окажется другим и покупка не свяжется с рекламным визитом (17.09.2026)
         base: baseFor(req),
@@ -2653,8 +2661,9 @@ function mount(app, opts) {
         description: (label + (qty > 1 ? " × " + qty : "")).slice(0, 140), itemName: label + (qty > 1 ? " (" + qty + " шт.)" : ""),
         phone, email: validEmail(email) ? email : null,
         notificationUrl: BASE_URL + "/esim/api/pay/notify",
-        successUrl: baseFor(req) + "/esim/pay/ok?o=" + id + "&t=" + signOrder(id) + (b.brand === "vsc" ? "&b=vsc" : ""),
-        failUrl: baseFor(req) + "/esim/pay/fail?o=" + id + (b.brand === "vsc" ? "&b=vsc" : ""),
+        // &lk=1 — покупали из клиентского ЛК: со страниц оплаты ведём обратно в кабинет (16.12.2026)
+        successUrl: baseFor(req) + "/esim/pay/ok?o=" + id + "&t=" + signOrder(id) + (b.brand === "vsc" ? "&b=vsc" : "") + (fromLk ? "&lk=1" : ""),
+        failUrl: baseFor(req) + "/esim/pay/fail?o=" + id + (b.brand === "vsc" ? "&b=vsc" : "") + (fromLk ? "&lk=1" : ""),
       });
       if (!pay.ok) {
         console.error("esim pay init:", pay.message);
@@ -4696,6 +4705,10 @@ function mount(app, opts) {
     const list = b[phone] || [];
     if (list.indexOf(email) < 0) { list.unshift(email); b[phone] = list.slice(0, 5); writeJson(LKBIND_FILE, b); }
   }
+  async function lkClientOnly(req) {
+    if (!(opts && opts.lkClient)) return null;
+    try { const lk = await opts.lkClient(req); return lk && lk.phone ? lk : null; } catch (_) { return null; }
+  }
   async function lkEmails(req) {
     if (!(opts && opts.lkClient)) return null;
     let lk = null;
@@ -4711,8 +4724,8 @@ function mount(app, opts) {
 
   app.get("/esim/api/account", async (req, res) => {
     // Вход по подписанной ссылке из письма ИЛИ по уже открытой сессии
-    let email = normEmail(req.query.e);
-    if (email && checkEmailSig(email, req.query.t)) setSession(res, email);
+    let email = normEmail(req.query.e), proven = false;
+    if (email && checkEmailSig(email, req.query.t)) { setSession(res, email); proven = true; }
     else email = readSession(req);
 
     // Внутри клиентского ЛК почту не спрашиваем: берём её у кабинета (связка
@@ -4720,7 +4733,11 @@ function mount(app, opts) {
     const lk = await lkEmails(req);
     let extra = [];
     if (lk) {
-      if (email) bindLk(lk.phone, email);
+      // Связываем почту с кабинетом, только если она доказана В ЭТОМ запросе
+      // подписанной ссылкой из письма. Старая cookie eSIM в браузере не в счёт:
+      // общий компьютер или «Вход в ЛК клиента» у поддержки склеили бы чужие
+      // почту и телефон навсегда (аудит 16.12.2026).
+      if (email && proven) bindLk(lk.phone, email);
       const withEsims = lk.emails.filter((e) => esimsOf(e).length);
       if (!email && withEsims.length) { email = withEsims[0]; setSession(res, email); }
       extra = withEsims.filter((e) => e !== email);
@@ -4738,6 +4755,7 @@ function mount(app, opts) {
     let list = esimsOf(email).concat(byPhone), esimsEnriched = [];
     res.on("finish", () => { try { freshenExpiry(esimsEnriched); } catch (_) {} });
     extra.forEach((e) => { list = list.concat(esimsOf(e)); });
+    { const seenU = {}; list = list.filter((x) => { const k = (x.url || "") + "|" + x.ts + "|" + x.label; /* продления делят url с основной eSIM: различаем по времени */ if (seenU[k]) return false; seenU[k] = 1; return true; }); }
     list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     res.json({
       success: true, email, t: signEmail(email), esims: (esimsEnriched = enrichList(list, cat)), lk: !!lk,

@@ -69,6 +69,7 @@
     ovl.querySelector(".vsup-box").innerHTML = inner;
     ovl.classList.add("on");
     document.body.style.overflow = "hidden";
+    lkMenu(true);
     return ovl.querySelector(".vsup-box");
   }
   function close() {
@@ -76,6 +77,12 @@
     ovl.classList.remove("on");
     document.body.style.overflow = "";
     stopPoll();
+    lkMenu(false);
+  }
+  // Внутри клиентского ЛК (рамка) меню кабинета перекрывало поле чата и кнопку
+  // «Отправить» — прячем его на время окна, как у карточки пакета (16.12.2026)
+  function lkMenu(on) {
+    try { if (window.parent !== window) window.parent.postMessage({ voyoEsim: "modal", open: !!on }, location.origin); } catch (_) {}
   }
 
   /* ── обращение: та же форма, что на /esim/help ── */

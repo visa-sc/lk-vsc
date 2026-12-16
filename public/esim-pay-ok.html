@@ -104,7 +104,7 @@
 <div class="qrnote"><b>QR срабатывает один раз:</b> ставьте eSIM сразу на телефон, с которым поедете, лучше дома по Wi-Fi. В поездке включите «Роуминг данных» для линии eSIM.</div>
     <a class="btn" id="goBtn" href="/esim/my">Открыть мою eSIM</a>
     <div class="note">Вручную: в настройках телефона «Добавить eSIM» → отсканируйте QR с другого экрана.<br/><br/>
-      Вернуться позже: <a href="/esim/account" style="color:var(--accent);font-weight:600;text-decoration:none">Мои eSIM</a>, ссылка есть и в письме.</div>
+      Вернуться позже: <a id="laterLink" href="/esim/account" style="color:var(--accent);font-weight:600;text-decoration:none">Мои eSIM</a>, ссылка есть и в письме.</div>
   </div>
 
   <div id="slow" class="hide">
@@ -206,6 +206,10 @@
   }
   if(!O || !T){ show("slow"); } else poll();
 })();
+</script>
+<script>
+  // Покупали из клиентского ЛК — «вернуться позже» ведёт в кабинет (16.12.2026)
+  if (/[?&]lk=1(&|$)/.test(location.search)) { var ll = document.getElementById("laterLink"); if (ll) { ll.href = "/cabinet#esim"; ll.textContent = "Мои eSIM в личном кабинете"; } }
 </script>
 <script src="/esim-support.js" defer></script>
 <script src="/esim-nav.js" data-page="my" defer></script>

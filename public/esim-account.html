@@ -41,7 +41,8 @@
   @media(max-width:560px){.lkhelp .hb{flex:1 1 100%;max-width:none;}}
   /* Встраивание в клиентский ЛК (?embed=1): шапка, вопросы и подвал там свои */
   body.embed .hdr, body.embed .helpblk, body.embed .foot, body.embed #buyMore{display:none;}
-  body.embed #bonusBox, body.embed #bonusOvl{display:none!important;}  /* рефералка — только на /esim */
+  body.embed #bonusBox, body.embed #bonusOvl{display:none!important;}
+  body.embed .outrow{display:none!important;}  /* внутри ЛК «Выйти» уводил на витрину прямо в рамке (16.12.2026) */  /* рефералка — только на /esim */
   /* поле с инлайновой рамкой — перебиваем важностью */
   #lgEmail.bad{border-color:#e2637a!important;background:#fff6f7!important;}
   .otheremail{display:block;margin:14px auto 0;text-align:center;font-size:13px;font-weight:600;color:var(--accent);
@@ -338,12 +339,14 @@
       el("main").style.display="block";
       // В кабинете человек уже вошёл по телефону: почту знаем сами, а если
       // покупок на неё нет — предлагаем указать другую, но не гоним «войти».
-      if(!j.email){
+      // 16.12.2026: куплено в боте на номер кабинета — карточки показываем и без почты
+      if(!j.email && !(j.esims||[]).length){
         el("list").innerHTML = '<div class="empty">Здесь появятся ваши eSIM после первой покупки.</div>' +
           '<button class="otheremail" type="button" id="otherBtn">Покупали на другую почту? Указать</button>';
         el("otherBtn").addEventListener("click", askEmail);
         return;
       }
+      if(j.email){
       el("outLink").style.display="inline-flex";   // inline-flex: текст по центру кнопки, в одну линию с Tg-ботом и логотипом (28.11.2026)
       el("who").textContent = j.email;
       // Бонусы и приглашение друзей
@@ -374,6 +377,7 @@
         A2.block(el("a2hsHost"));
         setTimeout(function(){ A2.popup(); }, 900);
       }
+      }
       var host = el("list");
       if(!(j.esims||[]).length){
         host.innerHTML = '<div class="empty">Здесь появятся ваши eSIM после первой покупки.</div>';
@@ -396,6 +400,11 @@
           '<span class="dt">'+fmt(s.ts)+'</span></div>';
         host.appendChild(a);
       });
+      if(!j.email){
+        var ob = document.createElement("button");
+        ob.className = "otheremail"; ob.type = "button"; ob.textContent = "Покупали и на другую почту? Указать";
+        ob.addEventListener("click", askEmail); host.appendChild(ob);
+      }
     }catch(e){ el("loading").style.display="none"; askEmail(); }
   })();
 

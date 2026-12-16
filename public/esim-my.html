@@ -66,6 +66,7 @@
   /* В кабинете скрываем только ссылку на новую покупку, сохраняя оплату продления. */
   body.embed .hdr, body.embed .helpblk, body.embed .foot, body.embed a.buy{display:none;}
   body.embed .blob{display:none;}
+  body.embed .outrow{display:none!important;}  /* «Выйти» внутри ЛК уводил на витрину прямо в рамке (16.12.2026) */
   body.embed .wrap{padding-top:14px;padding-bottom:112px;}
   .backlink{display:none;}
   body.embed .backlink{display:inline-flex;align-items:center;gap:5px;text-decoration:none;color:var(--mut);
@@ -627,6 +628,8 @@
   var qs = new URLSearchParams(location.search);
   var O = qs.get("o")||"", T = qs.get("t")||"";
   var EMBED = qs.get("embed") === "1";
+  // «Найти мои eSIM по почте» внутри ЛК должна остаться в рамке кабинета (16.12.2026)
+  if (EMBED) { try { var dl = document.querySelector('#dead a[href="/esim/account"]'); if (dl) dl.setAttribute("href", "/esim/account?embed=1"); } catch (e) {} }
   if(EMBED) document.body.classList.add("embed");
   function el(id){ return document.getElementById(id); }
   // 09.12.2026: затемнённый флаг страны фоном карточки eSIM; картинку сперва грузим, потом показываем (без мигания)

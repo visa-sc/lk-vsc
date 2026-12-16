@@ -52,8 +52,12 @@
   </div>
   <h1>Оплата не прошла</h1>
   <div class="sub">Деньги не списаны. Попробуйте ещё раз — или напишите нам, поможем оформить вручную.</div>
-  <a class="btn" href="/esim">Вернуться к пакетам</a>
+  <a class="btn" id="backBtn" href="/esim">Вернуться к пакетам</a>
   <div class="note">Если деньги всё же списались — сообщите нам, вернём в течение дня.</div>
 </div>
+<script>
+  // Покупали из клиентского ЛК — назад в кабинет, а не на отдельную витрину (16.12.2026)
+  if (/[?&]lk=1(&|$)/.test(location.search)) { var bb = document.getElementById("backBtn"); if (bb) { bb.href = "/cabinet#esim"; bb.textContent = "Вернуться в личный кабинет"; } }
+</script>
 </body>
 </html>

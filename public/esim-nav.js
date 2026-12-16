@@ -266,6 +266,7 @@
       // уже на этой странице — наверх, без перезагрузки
       if (k === PAGE && !(k === "my" && location.pathname !== "/esim/account")) {
         e.preventDefault();
+        try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (_) {}
         try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) { window.scrollTo(0, 0); }
       }
     });
@@ -278,6 +279,33 @@
     }
     window.addEventListener("scroll", watch, { passive: true });
     watch();
+    // Safari после перехода по меню сам ставит фокус в поле поиска (восстановление
+    // страницы) — выскакивает клавиатура и страница уезжает к полю. Первые 2 с после
+    // открытия снимаем фокус с полей, если человек не нажимал на них сам.
+    var bornAt = Date.now(), pressed = null;
+    window.__vnGuard = 1;
+    document.addEventListener("pointerdown", function (e) { pressed = e.target; }, true);
+    document.addEventListener("touchstart", function (e) { pressed = e.target; }, { capture: true, passive: true });
+    function unfocusIfAuto(t) {
+      if (!t || !/^(INPUT|TEXTAREA)$/.test(t.tagName) || sh.contains(t)) return false;
+      // человек уже касался страницы (открыл чат, форму) — фокус ставим не мы, не мешаем
+      if (pressed) return false;
+      if (!window.matchMedia || !window.matchMedia("(max-width:760px)").matches) return false;
+      // blur прямо внутри focusin браузер может проигнорировать — снимаем следующим тиком
+      try { t.blur(); } catch (_) {}
+      setTimeout(function () { if (document.activeElement === t && !pressed) { try { t.blur(); } catch (_) {} window.scrollTo(0, 0); } }, 0);
+      return true;
+    }
+    document.addEventListener("focusin", function (e) {
+      if (Date.now() - bornAt < 2000 && unfocusIfAuto(e.target)) window.scrollTo(0, 0);
+    }, true);
+    window.addEventListener("pageshow", function (e) {
+      if (!e.persisted) return;
+      bornAt = Date.now(); pressed = null;
+      if (unfocusIfAuto(document.activeElement)) window.scrollTo(0, 0);
+    });
+    if (unfocusIfAuto(document.activeElement)) window.scrollTo(0, 0);
+
     // Клавиатура на телефоне: пока печатают, меню не мешает полю ввода
     document.addEventListener("focusin", function (e) {
       var t = e.target;
