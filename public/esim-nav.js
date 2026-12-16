@@ -51,29 +51,29 @@
   var css = document.createElement("style");
   css.id = "vn-style";
   css.textContent = [
-    // Меню — копия .lkl-nav из кабинета (те же размеры, тени, кривые анимации)
+    // Меню: размеры и анимации как у .lkl-nav кабинета, вид как у Instagram (16.12.2026, Андрей):
+    // белая пилюля с лёгкой тенью, тёмные контурные иконки без подписей, активная — на мягкой подложке
     ".vn{position:fixed;left:50%;transform:translateX(-50%);z-index:99;bottom:calc(20px + env(safe-area-inset-bottom));",
     "width:min(430px,calc(100% - 18px));height:60px;display:none;align-items:center;padding:0 6px;box-sizing:border-box;",
-    "background:linear-gradient(180deg,rgba(255,255,255,.95) 0%,rgba(223,238,249,.95) 100%);",
-    "border:1px solid rgba(53,137,189,.22);border-radius:34px;",
-    "box-shadow:0 14px 34px -12px rgba(31,86,124,.38),0 2px 8px rgba(16,24,40,.06),inset 0 1px 0 rgba(255,255,255,.9);",
+    "background:rgba(255,255,255,.94);",
+    "border:1px solid rgba(16,24,40,.07);border-radius:34px;",
+    "box-shadow:0 10px 30px -12px rgba(16,24,40,.22),0 1px 3px rgba(16,24,40,.05);",
     "-webkit-backdrop-filter:saturate(1.7) blur(18px);backdrop-filter:saturate(1.7) blur(18px);",
     "font-family:inherit;-webkit-font-smoothing:antialiased;",
     "transition:height .3s cubic-bezier(.34,1.2,.5,1),width .3s cubic-bezier(.34,1.2,.5,1),box-shadow .25s ease,opacity .22s ease,transform .26s cubic-bezier(.34,1.2,.5,1);}",
     "@media(max-width:760px){.vn{display:flex;}}",
     ".vn.away{opacity:0;pointer-events:none;transform:translate(-50%,26px);}",
-    ".vn.min{height:50px;width:min(286px,calc(100% - 34px));box-shadow:0 6px 18px -8px rgba(16,32,64,.32);}",
-    ".vn.min .lb{display:none!important;}.vn.min .nit{padding:8px 13px;}.vn.min svg{width:21px;height:21px;}",
-    ".vn a,.vn button{flex:1;border:0;background:transparent;cursor:pointer;color:#7b8494;display:flex;align-items:center;",
+    ".vn.min{height:50px;width:min(286px,calc(100% - 34px));box-shadow:0 6px 18px -8px rgba(16,24,40,.24),0 1px 3px rgba(16,24,40,.05);}",
+    ".vn.min .nit{padding:8px 16px;}.vn.min svg{width:22px;height:22px;}",
+    ".vn a,.vn button{flex:1;border:0;background:transparent;cursor:pointer;color:#1f2633;display:flex;align-items:center;",
     "justify-content:center;padding:0 3px;font:inherit;text-decoration:none;transition:color .18s ease;-webkit-tap-highlight-color:transparent;min-width:0;}",
-    ".vn .nit{display:flex;align-items:center;gap:6px;padding:9px 10px;border-radius:999px;background:transparent;",
+    ".vn .nit{display:flex;align-items:center;justify-content:center;padding:10px 22px;border-radius:999px;background:transparent;",
     "transition:background .2s ease,transform .24s cubic-bezier(.34,1.4,.5,1);}",
-    ".vn .act{color:#fff;}.vn .act .nit{background:linear-gradient(140deg,#4aa3d8,#3589BD);}",
-    ".brand-vsc .vn .act .nit{background:linear-gradient(140deg,#2bb8e8,#0097ca);}",
+    ".vn .act{color:#1c5f8a;}.vn .act .nit{background:#e9f2f9;}.vn .act svg{stroke-width:2.2;}",
+    ".brand-vsc .vn .act{color:#007aa6;}.brand-vsc .vn .act .nit{background:#e5f5fb;}",
     ".vn a:active .nit,.vn button:active .nit{transform:scale(.94);}",
-    ".vn svg{width:22px;height:22px;display:block;flex:none;}",
-    ".vn .lb{font-size:12px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;display:none;}",
-    ".vn .act .lb{display:block;}",
+    ".vn svg{width:24px;height:24px;display:block;flex:none;}",
+    ".vn .lb{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}",  // подпись только для экранного диктора
     ".vn-sp{height:calc(96px + env(safe-area-inset-bottom));display:none;}@media(max-width:760px){.vn-sp{display:block;}}",
     // всё, что прибито к низу экрана на страницах, поднимаем над меню
     "@media(max-width:760px){body.vn-on .vc-fab{bottom:calc(96px + env(safe-area-inset-bottom,0px))!important;}",
