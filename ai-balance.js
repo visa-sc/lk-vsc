@@ -413,6 +413,7 @@ const KNOWN_CALLERS = [
   "/var/www/voyo/engine-proxy.js",           // сам шлюз
   "/var/www/voyo/scanner.js",                // свой журнал .scanner/store.json
   "/var/www/voyo/esimdoctor.js",             // .esim/doctor-usage.json
+  "/var/www/voyo/esimagent.js",              // .esim/doctor-usage.json (робот поддержки, kind agent, с 16.12.2026)
   "/var/www/voyo/tools/buildSupportKb.js",   // .esim/doctor-usage.json
   "/var/www/translate-engine/translate.js",  // через шлюз, метка translate (SDK)
   "/var/www/translate-engine/engine-server.js",

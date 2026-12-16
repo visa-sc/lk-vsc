@@ -178,6 +178,9 @@ function clientMessage({ id, text, page, ua, ip, contact, tgChatId, vid }) {
 // Ответ оператора (из письма или из панели)
 let _onOperator = null;
 function onOperator(fn) { _onOperator = fn; }
+// 16.12.2026: клиент ответил на письмо робота поддержки (тема «… [#чат]», ответ на ящик сервера) — в его чат
+let _onClientMail = null;
+function onClientMail(fn) { _onClientMail = fn; }
 function operatorMessage(id, text, by) {   // by — кто ответил через ручки поддержки (Андрей Петров, 20.10.2026)
   const list = loadChats();
   const chat = list.find((c) => c.id === String(id || ""));
@@ -291,6 +294,16 @@ async function pollMailbox() {
         // кто ответил: письма о проблемах с 20.10.2026 приходят и Андрею Петрову (ESIM_SUPPORT_TO)
         const fromAddr = String(((parsed.from && parsed.from.value && parsed.from.value[0]) || {}).address || "").toLowerCase();
         const by = { "ap@spt1.ru": "Андрей Петров", "ekaterina.z@visa-sc.ru": "Екатерина Зайцева" }[fromAddr] || null;   // Зайцева с 16.11.2026
+        // 16.12.2026: письма робота поддержки клиентам идут с ответом на этот ящик. Не сотрудник — значит, клиент:
+        // его ответ кладём в чат клиентом, дальше разбирает робот. Отбойники и автоответы пропускаем.
+        const staff = new Set(TO.split(",").concat(["director@visa-sc.ru", "ap@spt1.ru", "ekaterina.z@visa-sc.ru", user, process.env.ESIM_OWNER_EMAIL || ""])
+          .map((x) => String(x).trim().toLowerCase()).filter(Boolean));
+        if (!staff.has(fromAddr)) {
+          const auto = /^(mailer-daemon|postmaster|no-?reply|bounce)/i.test(fromAddr) || /undeliver|delivery status|не доставлено|автоответ|auto.?reply|out of office/i.test(subject) ||
+            (parsed.headers && /auto-replied|auto-generated/i.test(String(parsed.headers.get("auto-submitted") || "")));
+          if (!auto && body2 && _onClientMail) { try { _onClientMail(m[1], body2, fromAddr); done++; } catch (e) { console.error("esim support client mail:", e.message); } }
+          continue;
+        }
         if (body2) { operatorMessage(m[1], body2, by); done++; }
       }
       writeJson(IMAP_STATE, { ids: Array.from(ids).slice(-1000) });
@@ -306,4 +319,4 @@ async function pollMailbox() {
 }
 
 module.exports = { kateMode, supportTo, tellKate, mailWindowOpen, queueMail, attention, flushQueue, loadChats, saveChats, findChat, newChatId,
-  clientMessage, operatorMessage, botMessage, silentBot, onOperator, stripReply, pollMailbox, esc, mskDay, TO, AUTO_REPLY, BLACKOUT };
+  clientMessage, operatorMessage, botMessage, silentBot, onOperator, onClientMail, stripReply, pollMailbox, esc, mskDay, TO, AUTO_REPLY, BLACKOUT };

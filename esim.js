@@ -40,6 +40,7 @@ const tbank = require("./tbank"); // Т-Касса: приём оплат (ба�
 const blog = require("./esimblog");      // блогеры: бесплатный интернет за сторис
 const support = require("./esimchat");   // чат и обращения: очередь писем и ответы с почты      // блогеры: бесплатный интернет за сторис
 const doctor = require("./esimdoctor.js");   // разбор проблемы клиента головой, а не шаблоном
+const agent = require("./esimagent.js");     // 16.12.2026: робот второй линии решает обращения сам, людей зовёт в критических случаях
 const partner = require("./esimpartner.js");   // партнёрские коды: процент турагентству
 const adsource = require("./adsource"); // откуда пришёл покупатель: метки Google Ads, utm и т.п.
 
@@ -3117,6 +3118,7 @@ function mount(app, opts) {
       const age = Date.now() - c.escAt;
       if (age < 30 * 60 * 1000 || age > 3 * 864e5) return;
       if ((c.messages || []).some((m) => m.from === "operator" && m.ts > c.escAt)) return;
+      if (c.resolvedAt && c.resolvedAt > c.escAt) return;   // робот поддержки закрыл без ответа (спам, уже решено)
       c.escMailedFor = c.escAt; dirty = true;
       if (isTestChat(c)) return;
       const said = (c.messages || []).filter((m) => m.from === "client").slice(-5).map((m) => "\u2022 " + m.text).join("\n");
@@ -3133,9 +3135,47 @@ function mount(app, opts) {
   setInterval(() => { try { escalationWatch(); } catch (err) { console.error("esim сторож эскалаций:", err.message); } }, 5 * 60 * 1000);
 
   function callOperator(chat, why) {
+    // 16.12.2026 (Андрей): вместо письма людям дело решает робот второй линии (esimagent.js). Людей зовём,
+    // только если робот выключен, упёрся в суточный лимит, сломался или сам решил, что случай критический.
+    // Если в чате в последние 2 часа отвечал живой сотрудник — не встреваем, разговор ведёт он.
+    const human = (chat.messages || []).some((m) => m.from === "operator" && m.by !== AGENT_NAME && Date.now() - m.ts < 2 * 3600e3);
+    if (!isTestChat(chat) && !human && agentLive()) {
+      const c0 = support.findChat(chat.id) || chat;
+      // «смотрю» — один раз на заход: робот второй линии в этом чате ещё не отвечал в последние 6 часов
+      if (!(c0.agentAt && Date.now() - c0.agentAt < 6 * 3600e3)) support.botMessage(c0.id, AGENT_HOLD_TEXT, "escAt");
+      agentChatSoon(chat.id, why);
+      return true;
+    }
+    // проверочный режим (ESIM_AGENT=shadow): люди отвечают как раньше, робот параллельно только пишет в журнал, что сделал бы
+    if (agent.shadow() && agent.on() && !human) setTimeout(() => { const c = support.findChat(chat.id); if (c) agent.handleChat(c, why, null).catch(() => {}); }, 20000);
     tellWaiting(chat);
     if (isTestChat(chat)) { console.log("esim support: тестовый чат", chat.id, "— письмо не шлём (" + why + ")"); return false; }
     return support.attention(chat, why);
+  }
+  const agentLive = () => agent.on() && !agent.shadow();
+  const AGENT_NAME = "Робот поддержки";
+  const AGENT_HOLD_TEXT = "Смотрю вашу eSIM и переписку, отвечу здесь через пару минут.";
+  // несколько сообщений подряд — одно дело: ждём 20 секунд тишины, потом отдаём роботу
+  const _agentTimers = new Map();
+  function agentChatSoon(id, why) {
+    clearTimeout(_agentTimers.get(id));
+    _agentTimers.set(id, setTimeout(() => {
+      _agentTimers.delete(id);
+      const c = support.findChat(id);
+      if (!c) return;
+      markChat(id, { agentAt: Date.now() });
+      agent.handleChat(c, why, (fail) => {
+        console.error("esim агент: чат " + id + " — " + fail);
+        tellWaiting(c);
+        support.attention(support.findChat(id) || c, why + ". " + fail);
+      }).then((took) => {
+        if (!took) { tellWaiting(c); support.attention(support.findChat(id) || c, why); }
+      }).catch((e) => { console.error("esim агент:", e.message); support.attention(support.findChat(id) || c, why); });
+    }, 20000));
+  }
+  function markChat(id, patch) {
+    const list = support.loadChats(), c = list.find((x) => x.id === id);
+    if (c) { Object.assign(c, patch); support.saveChats(list); }
   }
 
   // Один ответ моделью: с досье по человеку, если покупки есть, и просто по
@@ -3559,6 +3599,7 @@ function mount(app, opts) {
   }
   function planMail(subject, text) {
     if (!(opts && opts.sendMail)) return;
+    if (agentLive() && !/верните клиенту|не получается аннулировать|неделю не возвращает/i.test(subject)) { agent.note("plan", subject, text); return; }
     // итоги по обращениям — тоже обращения: до 10.12.2026 Кате и Петрову, не Андрею (см. esimchat.js)
     const kate = support.kateMode();
     opts.sendMail({ to: kate ? support.supportTo() : "director@visa-sc.ru", subject, text })
@@ -3599,7 +3640,7 @@ function mount(app, opts) {
           (o.clientAsked ? "\n\nКлиент просил вернуть деньги (" + o.clientAsked + "): возврат от поставщика пришёл, можно возвращать клиенту " +
             (o.payTotalRub || o.priceRub) + " ₽ (платёж Т-Банка " + (o.paymentId || "—") + ")." : ""));
         // 09.12.2026: возврат по просьбе клиента — Кате всегда, и после 10.12, когда письма поддержки снова идут Андрею
-        if (o.clientAsked && !support.kateMode() && opts && opts.sendMail) {
+        if (o.clientAsked && !o.cardRefund && !support.kateMode() && opts && opts.sendMail) {
           const t = "Катя, от Андрея.\n\neSIM Access вернул деньги за " + o.mmOrderId + " (" + (o.label || "") + "), клиент " + (o.email || o.phone || "—") +
             ".\nМожно возвращать клиенту " + (o.payTotalRub || o.priceRub) + " ₽ (платёж Т-Банка " + (o.paymentId || "—") + ").";
           opts.sendMail({ to: "ekaterina.z@visa-sc.ru", subject: "VOYO eSIM: возврат от поставщика пришёл, можно возвращать клиенту", text: t }).catch(() => {});
@@ -3620,6 +3661,170 @@ function mount(app, opts) {
     }
   }
   setInterval(() => { eaRefundWatch().catch((x) => console.error("esim сторож возврата EA:", x.message)); }, 30 * 60 * 1000);
+
+  // ── Возврат клиенту на карту одной кнопкой (16.12.2026) ───────────────────────────────────────
+  // Робот поддержки сам решает, что деньги вернуть можно (пакет не тронут, у поставщика аннулирован), но
+  // деньги с расчётного счёта сам не двигает: Кате приходит письмо с кнопкой, она жмёт — сервер делает
+  // частичный или полный возврат через Т-Банк (метод Cancel) с чеком возврата и пишет клиенту.
+  // Письмо уходит, только когда поставщик уже вернул деньги нам (правило Андрея 01.12.2026).
+  const REFUND_TO = () => process.env.ESIM_REFUND_TO || "ekaterina.z@visa-sc.ru";
+  const refundSecret = () => crypto.createHash("sha256").update("cardrefund:" + (process.env.ESIM_SUP_KEYS || "") + ":" + ADMIN_CODE).digest();
+  const refundTok = (o) => crypto.createHmac("sha256", refundSecret()).update(o.id + ":" + o.cardRefund.rub + ":" + o.cardRefund.askedAt).digest("hex").slice(0, 24);
+  const refundLink = (o) => BASE_URL + "/esim/refund/" + o.id + "." + refundTok(o);
+  function refundByTok(t) {
+    const m = /^([0-9a-f]{12}(?:-\d+)?)\.([0-9a-f]{24})$/.exec(String(t || ""));
+    if (!m) return null;
+    const o = readJson(ORDERS_FILE, []).find((x) => x.id === m[1]);
+    if (!o || !o.cardRefund) return null;
+    const a = Buffer.from(refundTok(o)), b = Buffer.from(m[2]);
+    return a.length === b.length && crypto.timingSafeEqual(a, b) ? o : null;
+  }
+  function patchOrder(id, fn) {
+    const all = readJson(ORDERS_FILE, []), o = all.find((x) => x.id === id);
+    if (!o) return null;
+    fn(o); writeJson(ORDERS_FILE, all); return o;
+  }
+  // заявка от робота (или Кати, Андрея): POST /esim/api/sup/card-refund {order, reason, chat?, case?}
+  app.post("/esim/api/sup/card-refund", express.json({ limit: "8kb" }), (req, res) => {
+    const who = supGate(req, res); if (!who) return;
+    if (["agent", "kate", "admin"].indexOf(who) < 0) return res.status(403).json({ success: false, message: "заявку на возврат на карту оформляют робот поддержки, Катя или Андрей" });
+    const b = req.body || {};
+    const o = readJson(ORDERS_FILE, []).find((x) => x.status === "done" && [x.id, x.mmOrderId].indexOf(String(b.order || "")) >= 0);
+    if (!o) return res.status(404).json({ success: false, message: "оплаченный заказ не найден" });
+    if (o.giftFor || !(Number(o.priceRub || 0) > 0)) return res.json({ success: false, message: "покупка была бесплатной (замена, промокод, баланс): на карту возвращать нечего" });
+    if (!o.paymentId) return res.json({ success: false, message: "у заказа нет платежа Т-Банка" });
+    if (o.cardRefund) return res.json({ success: false, message: "заявка по этой покупке уже есть", cardRefund: o.cardRefund });
+    if (supClientRefund(o) > 0) return res.json({ success: false, message: "по этой покупке клиенту уже возвращали деньги" });
+    if (!o.annulledAt) return res.json({ success: false, message: "сначала аннулировать eSIM у поставщика (annul), потом заявка" });
+    if (o.supplierRefund && /использован/.test(String(o.annulResult || ""))) return res.json({ success: false, message: "пакетом пользовались — поставщик деньги не вернёт, на карту не возвращаем" });
+    const rub = Number(o.priceRub);
+    const rec = patchOrder(o.id, (x) => { x.cardRefund = { askedAt: Date.now(), by: SUP_NAME[who] || who, rub,
+      reason: String(b.reason || "").slice(0, 300), chat: String(b.chat || "").slice(0, 20) || null, case: String(b.case || "").slice(0, 20) || null }; });
+    cardRefundWatch().catch(() => {});
+    const ready = rec.supplierRefund && rec.supplierRefund.state === "Refunded";
+    res.json({ success: true, rub, supplierRefunded: !!ready,
+      next: ready ? "Кате ушло письмо с кнопкой возврата " + rub + " ₽" : "Кате придёт кнопка, как только поставщик вернёт деньги нам (сторож проверяет каждые 10 минут)" });
+  });
+  async function cardRefundWatch() {
+    const wait = readJson(ORDERS_FILE, []).filter((o) => o.cardRefund && !o.cardRefund.sentAt && !o.cardRefund.doneAt &&
+      o.supplierRefund && o.supplierRefund.state === "Refunded");
+    for (const o of wait) {
+      const r = o.cardRefund;
+      const text = "Катя, вернуть клиенту " + r.rub + " ₽ на карту.\n\n" +
+        "Пакет: " + (o.label || "—") + "\nКлиент: " + (o.email || o.phone || (o.tgChatId ? "Telegram " + o.tgChatId : "—")) +
+        "\nПричина: " + (r.reason || "—") + "\nПоставщик уже вернул нам деньги, eSIM отключена.\n\n" +
+        "Вернуть одной кнопкой (возврат через Т-Банк с чеком, клиенту придёт письмо):\n" + refundLink(o) + "\n\n" +
+        "Решение принял робот поддержки по правилам: пакетом не пользовались, клиент просил вернуть деньги.";
+      if (!(opts && opts.sendMail)) return;
+      const sent = await opts.sendMail({ to: REFUND_TO(), subject: "VOYO eSIM: вернуть клиенту " + r.rub + " ₽ (одна кнопка)", text, noHold: true }).catch(() => ({ ok: false }));
+      if (sent && sent.ok !== false) patchOrder(o.id, (x) => { x.cardRefund.sentAt = Date.now(); });
+    }
+  }
+  setInterval(() => { cardRefundWatch().catch((e) => console.error("esim возврат на карту:", e.message)); }, 10 * 60 * 1000);
+
+  const refundPage = (title, body) => "<!doctype html><html lang=ru><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>" +
+    "<title>" + esc(title) + "</title><style>body{font:16px/1.5 -apple-system,system-ui,sans-serif;max-width:520px;margin:40px auto;padding:0 18px;color:#111}" +
+    ".card{border:1px solid #e5e5ea;border-radius:16px;padding:18px 20px}.row{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #f2f2f7}" +
+    ".row:last-child{border:0}.k{color:#6e6e73}button{margin-top:18px;width:100%;padding:14px;border:0;border-radius:12px;background:#0a84ff;color:#fff;font-size:17px;font-weight:600}" +
+    "button[disabled]{background:#c7c7cc}.ok{color:#1f9d55;font-weight:600}.err{color:#d70015;font-weight:600}</style>" + body + "</html>";
+  app.get("/esim/refund/:t", (req, res) => {
+    res.set("Cache-Control", "no-store"); res.set("X-Robots-Tag", "noindex");
+    const o = refundByTok(req.params.t);
+    if (!o) return res.status(404).send(refundPage("Не найдено", "<h2>Ссылка не действует</h2>"));
+    const r = o.cardRefund;
+    const rows = [["Сумма", r.rub + " ₽"], ["Пакет", o.label || "—"], ["Клиент", o.email || o.phone || "—"], ["Платёж Т-Банка", o.paymentId || "—"],
+      ["Причина", r.reason || "—"], ["Возврат от поставщика", o.supplierRefund && o.supplierRefund.state === "Refunded" ? "пришёл" : "ещё нет"]];
+    const done = r.doneAt ? "<p class=ok>Деньги возвращены " + new Date(r.doneAt + 3 * 3600e3).toISOString().slice(0, 16).replace("T", " ") + " МСК.</p>" : "";
+    res.send(refundPage("Возврат " + r.rub + " ₽", "<h2>Вернуть клиенту " + r.rub + " ₽</h2><div class=card>" +
+      rows.map((x) => "<div class=row><span class=k>" + esc(x[0]) + "</span><span>" + esc(x[1]) + "</span></div>").join("") + "</div>" + done +
+      (r.doneAt ? "" : "<button id=b>Вернуть " + r.rub + " ₽ на карту</button><p id=m></p><script>document.getElementById('b').onclick=async function(){" +
+        "if(!confirm('Вернуть " + r.rub + " ₽ клиенту на карту?'))return;this.disabled=true;var m=document.getElementById('m');m.textContent='Возвращаем…';" +
+        "try{var x=await fetch('/esim/api/refund/" + esc(req.params.t) + "',{method:'POST'});var j=await x.json();" +
+        "m.className=j.success?'ok':'err';m.textContent=j.success?'Готово: деньги возвращены, клиенту ушло письмо.':('Не вышло: '+(j.message||'ошибка'));if(!j.success)this.disabled=false;}" +
+        "catch(e){m.className='err';m.textContent='Нет связи, попробуйте ещё раз';this.disabled=false}}</script>")));
+  });
+  const _refundBusy = new Set();
+  app.post("/esim/api/refund/:t", async (req, res) => {
+    const o = refundByTok(req.params.t);
+    if (!o) return res.status(404).json({ success: false, message: "ссылка не действует" });
+    const r = o.cardRefund;
+    if (r.doneAt) return res.json({ success: true, already: true });
+    if (_refundBusy.has(o.id)) return res.json({ success: false, message: "уже выполняется" });
+    if (!(o.supplierRefund && o.supplierRefund.state === "Refunded")) return res.json({ success: false, message: "поставщик ещё не вернул деньги" });
+    if (supClientRefund(o) > 0) return res.json({ success: false, message: "по этой покупке деньги уже возвращали (журнал возвратов)" });
+    _refundBusy.add(o.id);
+    try {
+      const st = await tbank.getState(o.paymentId, o.terminal).catch(() => null);
+      const status = String((st && st.Status) || "");
+      const left = st && st.Amount != null ? Number(st.Amount) / 100 : null;
+      if (["CONFIRMED", "PARTIAL_REFUNDED"].indexOf(status) < 0) return res.json({ success: false, message: "платёж в банке в статусе " + (status || "неизвестно") + ", возврат кнопкой не делаем — посмотрите в кабинете Т-Банка" });
+      if (left != null && left + 0.01 < r.rub) return res.json({ success: false, message: "на платеже осталось " + left + " ₽, меньше суммы возврата" });
+      const out = await tbank.cancel({ paymentId: o.paymentId, terminalKey: o.terminal, amountRub: r.rub, itemName: o.label || "eSIM", email: o.email || null, phone: o.phone || null });
+      if (!out.ok) { console.error("esim возврат на карту " + o.id + ":", out.message); return res.json({ success: false, message: "банк отказал: " + out.message }); }
+      patchOrder(o.id, (x) => { x.cardRefund.doneAt = Date.now(); x.cardRefund.bankStatus = out.status || null; });
+      const prev = refundsLoad().find((x) => x.id === "bank:" + o.paymentId);
+      refundPut({ id: "bank:" + o.paymentId, kind: "card", rub: (prev ? Number(prev.rub || 0) : 0) + r.rub, paymentId: o.paymentId, orderIds: [o.id],
+        ts: Date.now(), phone: o.phone || null, email: o.email || null, custKey: o.custKey || null, tgChatId: o.tgChatId || null, label: o.label || "",
+        note: "возврат кнопкой по заявке робота поддержки" });
+      console.log("esim: возврат на карту " + r.rub + " ₽ по " + o.id + " — кнопка из письма");
+      const msg = "Здравствуйте! Вернули " + r.rub + " ₽ за eSIM «" + String(o.label || "").replace(/ · .*/, "") + "» на карту, с которой вы платили. " +
+        "Деньги обычно приходят за 1–5 рабочих дней, срок зависит от вашего банка.\n\nVOYO mobile";
+      if (r.chat && support.findChat(r.chat)) support.operatorMessage(r.chat, msg.replace(/\n\nVOYO mobile$/, ""), AGENT_NAME);
+      else if (o.tgChatId && opts && opts.notifyTelegram) opts.notifyTelegram({ chatId: o.tgChatId, kind: "support", text: msg }).catch(() => {});
+      if (o.email && opts && opts.sendMail)
+        opts.sendMail({ to: o.email, subject: "VOYO mobile: деньги возвращены", text: msg }).catch(() => {});
+      agent.note("card-refund", "Возврат на карту " + r.rub + " ₽", o.id + " " + (o.email || o.phone || ""));
+      res.json({ success: true });
+    } catch (e) { res.json({ success: false, message: e.message }); }
+    finally { _refundBusy.delete(o.id); }
+  });
+
+  // ── Робот поддержки: сторож замен, сводка по понедельникам, плитка в панели (16.12.2026) ──
+  agent.init({ sendMail: opts && opts.sendMail });
+  setInterval(() => { agent.tick().catch((e) => console.error("esim агент сторож:", e.message)); }, 30 * 60 * 1000);
+  const AGENT_REPORT_FILE = path.join(DIR, "agent-report.json");
+  async function agentWeekly(force, send) {
+    const msk = new Date(Date.now() + 3 * 3600e3);
+    const wk = msk.toISOString().slice(0, 10);
+    const st = readJson(AGENT_REPORT_FILE, {});
+    if (!force && (msk.getUTCDay() !== 1 || msk.getUTCHours() !== 8 || msk.getUTCMinutes() < 30 || st.last === wk)) return null;
+    const to = Date.now(), from = to - 7 * 864e5;
+    const s = agent.stats(from, to);
+    const L = agent.readLog().filter((e) => e.ts >= from && (e.kind === "chat" || e.kind === "case"));
+    const cases = L.map((e) => "• " + new Date(e.ts + 3 * 3600e3).toISOString().slice(5, 10).split("-").reverse().join(".") + " " +
+      (e.summary || "").replace(/\s+/g, " ").slice(0, 160) + (e.ok ? "" : " (не справился: " + (e.error || "без ответа") + ")")).slice(-40);
+    // находки и точки роста: по журналу недели одним запросом к модели
+    let ideas = "";
+    try { ideas = await agent.weeklyIdeas(L); } catch (e) { ideas = ""; }
+    const text = "Поддержка eSIM за неделю (робот).\n\n" +
+      "Дел: " + s.cases + ", решено сам: " + s.solved + ", людям: " + s.escalated + ".\n" +
+      "Замен: " + s.replacements + " ($" + s.replaceUsd + "), аннулировано: " + s.annulled + ", возвратов на карту: " + s.cardRefunds + " (" + s.cardRefundRub + " ₽).\n" +
+      "Расход на модель: $" + s.tokensUsd + ".\n" +
+      (ideas ? "\nЧто нашёл и что предлагаю:\n" + ideas + "\n" : "") +
+      (cases.length ? "\nДела:\n" + cases.join("\n") : "\nДел за неделю не было.");
+    if (!force) { st.last = wk; writeJson(AGENT_REPORT_FILE, st); }
+    if (opts && opts.sendMail && (!force || send)) await opts.sendMail({ to: "director@visa-sc.ru", subject: "eSIM поддержка: неделя (" + s.cases + " дел, $" + s.tokensUsd + ")", text, noHold: true }).catch(() => {});
+    return text;
+  }
+  setInterval(() => { agentWeekly(false).catch((e) => console.error("esim агент сводка:", e.message)); }, 5 * 60 * 1000);
+  // плитка в панели и ручная сводка (adm): /esim/api/agent/stats?days=30, /esim/api/agent/weekly?send=1
+  app.get("/esim/api/agent/stats", (req, res) => {
+    if (!isAdm(req) && !supWho(req)) return res.status(403).json({ success: false });
+    const days = Math.min(365, Math.max(1, Number(req.query.days) || 30));
+    const now = Date.now(), day0 = Date.parse(new Date(now + 3 * 3600e3).toISOString().slice(0, 10) + "T00:00:00+03:00");
+    const month0 = Date.parse(new Date(now + 3 * 3600e3).toISOString().slice(0, 7) + "-01T00:00:00+03:00");
+    const ords = readJson(ORDERS_FILE, []);
+    const waitCard = ords.filter((o) => o.cardRefund && !o.cardRefund.doneAt).map((o) => ({ order: o.id, rub: o.cardRefund.rub, sentToKate: !!o.cardRefund.sentAt }));
+    res.json({ success: true, on: agent.on(), shadow: agent.shadow(), today: agent.stats(day0, now), month: agent.stats(month0, now),
+      period: agent.stats(now - days * 864e5, now), days, waitCard,
+      recent: agent.readLog().filter((e) => e.kind === "chat" || e.kind === "case").slice(-15).reverse()
+        .map((e) => ({ ts: e.ts, kind: e.kind, id: e.id, ok: e.ok, usd: e.usd, summary: String(e.summary || "").slice(0, 200), actions: (e.actions || []).map((a) => a.what) })) });
+  });
+  app.get("/esim/api/agent/weekly", async (req, res) => {
+    if (!isAdm(req)) return res.status(403).json({ success: false });
+    const text = await agentWeekly(true, String(req.query.send || "") === "1").catch((e) => "ошибка: " + e.message);
+    res.type("text/plain; charset=utf-8").send(text || "");
+  });
 
   // Тестовый код отработал (прошло окно с первого ввода): отменяем у поставщика все eSIM,
   // купленные по нему, код выключаем, Андрею — письмо, какие оплаты вернуть в Т-Банке.
@@ -3716,6 +3921,9 @@ function mount(app, opts) {
       // по человеку есть план оператора — действуем по нему
       if (await casePlanAnswer(chat, last).catch((e) => { console.error("esim план:", e.message); return false; })) return;
       if (THANKS_RE.test(last.text) && last.text.length < 60) return;   // человеку уже хорошо
+      // робот второй линии уже ведёт этот разговор (отвечал за последние 3 дня) — продолжает он же, без первой линии
+      const agentLast = (chat.messages || []).filter((m) => m.from === "operator" && m.by === AGENT_NAME).pop();
+      if (agentLast && Date.now() - agentLast.ts < 3 * 864e5 && agentLive()) { callOperator(chat, "клиент отвечает роботу поддержки"); return; }
       // человек пишет снова после нашего разбора — значит разбор не помог,
       // включаем вторую линию: она чинит сама, а не зовёт оператора
       if (chat.autoDiag && last.ts > chat.autoDiag) {
@@ -3930,6 +4138,13 @@ function mount(app, opts) {
     // 08.12.2026: ответ человека в чате на сайте дублируем клиенту письмом. Клиентка в Дубае 07.12 закрыла
     // сайт, и ответы оператора так и висели в чате, который она больше не открыла.
     if (kind !== "operator" || !opts.sendMail) return;
+    if (isTestChat(chat)) return;   // проверочные и спам-чаты: копию на почту не шлём
+    const lastMsg = (chat.messages || []).slice(-1)[0] || {};
+    const byAgent = lastMsg.by === AGENT_NAME;
+    if (byAgent) {
+      if (chat.agentMailAt && Date.now() - chat.agentMailAt < 2 * 3600e3) return;
+      markChat(chat.id, { agentMailAt: Date.now() });
+    }
     (async () => {
       let to = normEmail((String(chat.contact || "").match(/[^\s]+@[^\s]+/) || [])[0] || "");
       if (!to) {
@@ -3939,9 +4154,23 @@ function mount(app, opts) {
       if (!to) return console.log("esim support: копия ответа не ушла, почты клиента нет, чат", chat.id);
       const body = "Здравствуйте! Ответ на ваш вопрос в чате на сайте:\n\n" + text +
         "\n\nОтветить можно на это письмо или в том же чате на сайте.\n\nVOYO mobile";
-      const r = await opts.sendMail({ to, subject: "VOYO mobile: ответ поддержки", text: body, replyTo: support.TO }).catch((e) => ({ ok: false, error: e.message }));
+      const viaBox = byAgent && process.env.SMTP_USER;
+      const r = await opts.sendMail({ to, subject: "VOYO mobile: ответ поддержки" + (viaBox ? " [#" + chat.id + "]" : ""), text: body,
+        replyTo: viaBox ? process.env.SMTP_USER : support.TO }).catch((e) => ({ ok: false, error: e.message }));
       console.log("esim support: копия ответа на почту", to, "чат", chat.id, r && r.ok === false ? "ОШИБКА " + r.error : "ок");
     })().catch((e) => console.error("esim support copy:", e.message));
+  });
+  support.onClientMail((id, text, from) => {
+    let chat = support.findChat(id);
+    if (chat) chat = support.clientMessage({ id: chat.id, text });
+    else {
+      const one = readJson(HELP_FILE, []).find((x) => x.id === id);
+      if (!one) return console.log("esim support: письмо клиента к неизвестному делу #" + id);
+      chat = support.clientMessage({ id: support.newChatId(), text, page: caseLink(one.id), contact: from });
+    }
+    if (!chat) return;
+    console.log("esim support: ответ клиента письмом в чат", chat.id);
+    chatAutoAnswer(chat).catch(() => {});
   });
   setInterval(() => { support.pollMailbox().catch(() => {}); }, 300000); // 08.10.2026: раз в 5 мин (mail.ru отказывал во входе при опросе раз в 45 с); при открытом чате — раз в 2 мин
   setTimeout(() => { support.flushQueue(opts && opts.sendMail).catch(() => {}); support.pollMailbox().catch(() => {}); }, 45000);
@@ -4004,8 +4233,9 @@ function mount(app, opts) {
         console.log("esim help: по контакту eSIM не найдена, ответ шаблоном, письмо и SMS не шлём", id);
         return res.json({ success: true, caseUrl: BASE_URL + "/esim/case/" + one.id });
       }
-      // Письмо короткое: подробности и скриншот смотрим в панели, раздел «Поддержка».
-      support.queueMail({
+      // 16.12.2026: обращение разбирает робот поддержки (через 30 секунд, когда клиент уже получил ссылку на страницу).
+      // Письмо людям — только если робот выключен или не справился.
+      const caseMail = () => support.queueMail({
         caseId: one.id,   // закроет сам до отправки — письмо не уйдёт
         subject: "VOYO eSIM: обращение через форму #" + one.id + ", требуется внимание",
         text: "Человек заполнил форму «не получается подключить».\n\n" +
@@ -4015,6 +4245,16 @@ function mount(app, opts) {
           "Модель телефона, скриншот и разбор — в панели: " + (process.env.ESIM_PANEL_URL || "https://dev.voyomobile.ru") + ", раздел «Поддержка».\n" +
           "Персональная страница для ответа человеку: " + BASE_URL + "/esim/case/" + one.id,
       });
+      if (agent.shadow() && agent.on()) setTimeout(() => { agent.handleCase(one.id, "новое обращение с формы «не получается подключить»", null, one.shot ? path.join(HELP_DIR, one.shot) : null).catch(() => {}); }, 30000);
+      if (agentLive()) {
+        setTimeout(() => {
+          agent.handleCase(one.id, "новое обращение с формы «не получается подключить»", (fail) => {
+            console.error("esim агент: обращение " + one.id + " — " + fail); caseMail(); support.flushQueue(opts && opts.sendMail).catch(() => {});
+          }, one.shot ? path.join(HELP_DIR, one.shot) : null).then((took) => {
+            if (!took) { caseMail(); support.flushQueue(opts && opts.sendMail).catch(() => {}); }
+          }).catch((e) => { console.error("esim агент:", e.message); caseMail(); });
+        }, 30000);
+      } else caseMail();
       support.flushQueue(opts && opts.sendMail).catch(() => {});
       // Человек не должен ждать оператора: сразу отдаём ему персональную страницу,
       // где уже собран разбор его ошибки, его eSIM и кнопки (29.09.2026).
@@ -4329,6 +4569,21 @@ function mount(app, opts) {
       } catch (_) {}
       if (used) return res.json({ success: false, message: "пакет уже активирован" });
       one.refundAsked = Date.now(); one.refundOrder = o.id; writeJson(HELP_FILE, all);
+      if (agentLive()) {   // 16.12.2026: возврат по правилам оформляет робот поддержки (аннулирование, заявка Кате в одну кнопку)
+        setTimeout(() => {
+          agent.handleCase(one.id, "клиент нажал кнопку «вернуть деньги» по заказу " + o.id + ", пакет по данным поставщика не активирован", (fail) => {
+            console.error("esim агент: возврат " + one.id + " — " + fail); refundMail(); })
+            .then((took) => { if (!took) refundMail(); }).catch(() => refundMail());
+        }, 5000);
+        return res.json({ success: true });
+      }
+      refundMail();
+      res.json({ success: true });
+    } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+    function refundMail() {
+      const all = readJson(HELP_FILE, []), one = all.find((x) => x.id === String(req.params.id));
+      const o = readJson(ORDERS_FILE, []).find((x) => x.id === String((req.body || {}).order || ""));
+      if (!one || !o) return;
       support.queueMail({
         subject: "VOYO eSIM: просят возврат по заказу " + o.id,
         text: "Человек просит вернуть деньги, пакет НЕ активирован.\n\n" +
@@ -4339,8 +4594,7 @@ function mount(app, opts) {
           "3) только потом вернуть деньги клиенту в Т-Банке и ответить ему — POST /esim/api/sup/mail {id: \"" + one.id + "\"}.",
       });
       support.flushQueue(opts && opts.sendMail).catch(() => {});
-      res.json({ success: true });
-    } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+    }
   });
 
   // список обращений — для панели и для разбора
@@ -6041,7 +6295,20 @@ function mount(app, opts) {
       refundCard: card, refundBalance: balance, waiting: waiting.size,
       rubCard: refundsSum(from, to, "card"), rubBalance: refundsSum(from, to, "balance"),
       // вернули без обращения в поддержку (например, сами заметили проблему и вернули)
-      rubNoCase: refunds.filter((r) => !linked.has(r.id) && inR(mskDay(r.ts))).reduce((a, r) => a + (r.rub || 0), 0) };
+      rubNoCase: refunds.filter((r) => !linked.has(r.id) && inR(mskDay(r.ts))).reduce((a, r) => a + (r.rub || 0), 0),
+      agent: agentMoney(from, to, inR, allOrders, botUsd) };
+  }
+  // Плитка «Поддержка в $» (16.12.2026, Андрей): модель, замены за наш счёт, что поставщики вернули, что вернули клиентам
+  function agentMoney(from, to, inR, allOrders, tokensUsd) {
+    const f = from ? Date.parse(from + "T00:00:00+03:00") : 0, t = to ? Date.parse(to + "T23:59:59+03:00") : Date.now();
+    const st = agent.stats(f, t);
+    const gifts = allOrders.filter((o) => o.giftFor && o.status === "done" && inR(mskDay(o.paidAt || o.ts)));
+    const back = allOrders.filter((o) => o.supplierRefund && o.supplierRefund.state === "Refunded" && inR(mskDay(o.supplierRefund.refundedAt || o.supplierRefund.asked || 0)));
+    const r2 = (x) => Math.round(x * 100) / 100;
+    return { on: agent.on(), shadow: agent.shadow(), cases: st.cases, solved: st.solved, escalated: st.escalated, agentUsd: st.agentUsd,
+      tokensUsd: r2(tokensUsd), giftsN: gifts.length, giftsUsd: r2(gifts.reduce((a, o) => a + Number(o.costUsd || 0), 0)),
+      backN: back.length, backUsd: r2(back.reduce((a, o) => a + Number(o.supplierRefund.refundedUsd || o.costUsd || 0), 0)),
+      cardWait: allOrders.filter((o) => o.cardRefund && !o.cardRefund.doneAt).length };
   }
 
   // Обращения из чата — чтобы их было видно не только в почте (23.09.2026).
@@ -6054,7 +6321,10 @@ function mount(app, opts) {
       const answered = msgs.some((m) => m.from === "operator" &&
         (!lastClient || m.ts > lastClient.ts));
       return { id: c.id, ts: c.ts, lastAt: c.lastAt || c.ts, page: c.page || "", contact: c.contact || "",
-        tg: !!c.tgChatId, auto: !!c.autoDiag, answered, waiting: !!lastClient && !answered,
+        tg: !!c.tgChatId, auto: !!c.autoDiag, answered,
+        // 16.12.2026: ждёт — только если после клиента никто не ответил (ни оператор, ни робот), чат не закрыт и это не «спасибо»
+        waiting: !!lastClient && !answered && !c.resolvedAt && !(THANKS_RE.test(lastClient.text) && lastClient.text.length < 60) &&
+          !msgs.some((m) => m.from === "bot" && m.ts > lastClient.ts && m.text !== support.AUTO_REPLY && !/^Получилось решить вопрос/.test(m.text)),
         last: last ? last.text.slice(0, 160) : "", messages: msgs };
     });
     // обращения с формы «не получается подключить»: те же карточки, что и чаты
@@ -6320,13 +6590,15 @@ function mount(app, opts) {
     console.log("esim sup: " + who + " " + req.method + " " + req.path);
     return who;
   }
-  const SUP_NAME = { petrov: "Андрей Петров", kate: "Екатерина Зайцева", admin: "Андрей" };   // kate с 16.11.2026
+  const SUP_NAME = { petrov: "Андрей Петров", kate: "Екатерина Зайцева", admin: "Андрей", agent: "Робот поддержки" };   // kate с 16.11.2026, agent с 16.12.2026
   const supOrder = (o) => ({ id: o.id, paidAt: o.paidAt ? new Date(o.paidAt + 3 * 3600e3).toISOString().slice(0, 16).replace("T", " ") : null,
     label: o.label, email: o.email || null, phone: o.phone || null, priceRub: o.payTotalRub || o.priceRub, promo: o.promoCode || null,
     via: o.tgChatId ? "бот" : "сайт", brand: o.brand || "voyo", supplier: o.src || null, iccid: o.iccid || null,
     qrPage: !!o.myUrl, clientRefundRub: supClientRefund(o), supplierRefund: o.supplierRefund ? { state: o.supplierRefund.state, usd: o.supplierRefund.refundedUsd || null,
       at: o.supplierRefund.refundedAt || o.supplierRefund.asked || null, mailedAt: o.supplierRefund.mailedAt || null } : null, annulled: o.annulledAt ? o.annulResult || true : null,
-    replacedFrom: (o.replacedFrom || []).length || 0, qrMail: o.qrMailErr ? "не ушло: " + o.qrMailErr : o.qrMailAt ? "ушло" : null });
+    replacedFrom: (o.replacedFrom || []).length || 0, qrMail: o.qrMailErr ? "не ушло: " + o.qrMailErr : o.qrMailAt ? "ушло" : null,
+    providerOrder: o.mmOrderId || null, giftFor: o.giftFor || null, payRub: o.giftFor ? 0 : Number(o.priceRub || 0),
+    cardRefund: o.cardRefund ? { rub: o.cardRefund.rub, asked: o.cardRefund.askedAt, sentToKate: o.cardRefund.sentAt || null, done: o.cardRefund.doneAt || null } : null });
   // возвраты клиенту (журнал refunds.json): платёж на несколько eSIM записан на основной заказ, поэтому смотрим и «-2», «-3»
   function supClientRefund(o) {
     const base = String(o.id || "").replace(/-\d+$/, "");
@@ -6475,7 +6747,9 @@ function mount(app, opts) {
     }
     if (!to) return res.json({ success: false, message: "почты клиента нет ни в обращении, ни в покупках — ответьте в чат" });
     const body = text + (one ? "\n\nВаше обращение: " + caseLink(one.id) : "") + "\n\nVOYO mobile";
-    const r = await opts.sendMail({ to, subject: "VOYO mobile: ответ по вашему вопросу", text: body, replyTo: support.TO }).catch((e) => ({ ok: false, error: e.message }));
+    const viaBox = who === "agent" && process.env.SMTP_USER;
+    const r = await opts.sendMail({ to, subject: "VOYO mobile: ответ по вашему вопросу" + (viaBox ? " [#" + id + "]" : ""), text: body,
+      replyTo: viaBox ? process.env.SMTP_USER : support.TO }).catch((e) => ({ ok: false, error: e.message }));
     if (!r || r.ok === false) return res.json({ success: false, message: "письмо не ушло: " + ((r && r.error) || "ошибка почты") });
     if (chat) {   // служебная пометка — в staffNotes, клиент в окне чата её не видит
       const list = support.loadChats(), c2 = list.find((x) => x.id === chat.id);
@@ -6580,6 +6854,10 @@ function mount(app, opts) {
         support.operatorMessage(chat.id, "Выдали вам новую eSIM за наш счёт: " + (plan.title || "") + ".\n\nQR: " + gift.myUrl + "\n\n" + howTo, by);
         toChat = true;
       }
+      if (who === "agent") {
+        // 16.12.2026: робот поддержки сам и аннулирует старую (agent.tick), людям не пишем — итог в понедельничной сводке
+        agent.note("replace", "Выдана замена " + gift.mmOrderId + " к " + o.mmOrderId, "Клиент: " + (o.email || o.phone || "—") + ". Себестоимость $" + (plan.costUsd || "?") + ". Причина: " + reason);
+      } else {
       support.queueMail({
         subject: "VOYO eSIM: " + by + " выдал замену клиенту",
         text: by + " выдал замену за наш счёт.\n\nКлиент: " + (o.email || "—") + "\nБыло: " + (o.label || "—") + " (" + o.mmOrderId + ")\n" +
@@ -6595,6 +6873,7 @@ function mount(app, opts) {
             "Команда для Claude: POST /esim/api/sup/annul {\"order\":\"" + o.id + "\",\"reason\":\"выдана замена " + gift.mmOrderId + "\"}\n" +
             "Нескачанная старая отменится с возвратом денег на баланс сразу; скачанная отключится (неиспользованную поставщик вернёт по письму).\n" +
             "Невыполненные аннуляции видны в GET /esim/api/sup/inbox (annul)." }).catch((e) => console.error("esim sup annul mail:", e.message));
+      }
       }
       res.json({ success: true, order: gift.id, providerOrder: gift.mmOrderId, page: gift.myUrl, costUsd: plan.costUsd, sentTo: { email: !!gift.email, chat: toChat },
         next: "Аннулируйте старую: POST /esim/api/sup/annul {order: \"" + o.id + "\"} — письмо с этим напоминанием уже ушло вам." });
@@ -6620,7 +6899,7 @@ function mount(app, opts) {
       // просил вернуть деньги в чате, письмом или по телефону (не только кнопкой в обращении). Обязательно указать
       // clientAsked — где и как просил (чат cf2d09ca, письмо от …). Пакет, которым пользовались, так не отключаем:
       // поставщик за него не вернёт, а клиент останется без интернета — это решает Андрей.
-      const askedHere = !!(b.clientAsked && String(b.clientAsked).trim().length >= 3 && (who === "kate" || who === "admin"));
+      const askedHere = !!(b.clientAsked && String(b.clientAsked).trim().length >= 3 && (who === "kate" || who === "admin" || who === "agent"));
       if (askedHere && !gift && !refunded && !asked) {
         const u = await providerFor(o.mmOrderId).getUsage(o.mmOrderId).catch(() => null);
         const usedMb = ((u && u.packages) || []).reduce((a, x) => a + (x.usedMb || 0), 0);
