@@ -3164,7 +3164,12 @@ function mount(app, opts) {
     if ((!isTestChat(chat) || agentTestOn() || ownerChat) && !human && agentLive()) {
       const c0 = support.findChat(chat.id) || chat;
       // «смотрю» — один раз на заход: робот второй линии в этом чате ещё не отвечал в последние 6 часов
-      if (!(c0.agentAt && Date.now() - c0.agentAt < 6 * 3600e3)) support.botMessage(c0.id, AGENT_HOLD_TEXT, "escAt");
+      // «смотрю…» не дублирует «ваше сообщение получено», если оно ушло только что (16.12.2026, «без воды»)
+      const ackJust = (c0.messages || []).some((m) => m.from !== "client" && /сообщение получено/i.test(m.text || "") && Date.now() - m.ts < 120000);
+      if (!(c0.agentAt && Date.now() - c0.agentAt < 6 * 3600e3)) {
+        if (!ackJust) support.botMessage(c0.id, AGENT_HOLD_TEXT, "escAt");
+        else { const L = support.loadChats(), x = L.find((q) => q.id === c0.id); if (x) { x.escAt = Date.now(); support.saveChats(L); } }   // метка для сторожа ожидания (30 мин) нужна и без текста
+      }
       agentChatSoon(chat.id, why);
       return true;
     }
