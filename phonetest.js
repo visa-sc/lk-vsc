@@ -160,6 +160,29 @@ function contactPhones(contact) {
   return out;
 }
 
+// 16.12 (ночь): вынесено из mount — reconSummary() живёт снаружи и иначе падал
+// «trunkIncidents is not defined» → 500 в блоке «Сверка контактов» на /vsc.
+const TRUNK_MIN_CHECKS = 2;            // столько проверок подряд без связи = сбой
+// Отрезки «номер не на связи» по журналу опросов. Сбой — только если номер
+// молчал TRUNK_MIN_CHECKS проверок подряд и больше (или молчит сейчас уже столько);
+// одиночные пропуски считаем отдельно как перерегистрации (blips).
+function trunkIncidents(entries, names) {
+  const open = {}, all = [];
+  entries.forEach((entry) => {
+    if (entry.error) return;                       // опрос не прошёл — не считаем сбоем номера
+    const now = {};
+    (entry.down || []).forEach((x) => { now[x.number] = x; });
+    Object.keys(now).forEach((num) => {
+      if (!open[num]) open[num] = { number: num, name: now[num].name || names[num] || "", status: now[num].status, from: entry.at, to: null, n: 0 };
+      open[num].n++;
+    });
+    Object.keys(open).forEach((num) => { if (!now[num]) { open[num].to = entry.at; all.push(open[num]); delete open[num]; } });
+  });
+  Object.keys(open).forEach((num) => all.push(open[num]));   // ещё не восстановился
+  const incidents = all.filter((x) => x.n >= TRUNK_MIN_CHECKS).map((x) => { const o = Object.assign({}, x); delete o.n; return o; });
+  return { incidents, blips: all.length - incidents.length };
+}
+
 function mount(app, deps) {
   const { amoGet, amoPost, amoDelete, amoBg, amoBaseUrl, getStaffFromReq, sendMail } = deps;
   const SMS_API = () => process.env.SMS_RU_API_ID || "";
@@ -676,7 +699,6 @@ function mount(app, deps) {
   // регистрации — это секундная перерегистрация линии, звонки при ней идут.
   // Ключ OnlinePBX держим 20 минут, чтобы не заводить новый на каждый опрос.
   const TRUNK_OK = "REGED";
-  const TRUNK_MIN_CHECKS = 2;            // столько проверок подряд без связи = сбой
   let trunkAuth = null;                   // { dom, id, key, at } — ключ OnlinePBX на 20 минут
   async function pbxTrunks(pbx, retried) {
     const dom = String(pbx.domain || "").trim();
@@ -741,26 +763,6 @@ function mount(app, deps) {
   // Раз в минуту (с 16.12.2026); первый опрос через минуту после старта.
   setTimeout(() => { checkTrunks("startup").catch(() => {}); }, 60 * 1000);
   setInterval(() => { checkTrunks("cron").catch(() => {}); }, 60 * 1000);
-
-  // Отрезки «номер не на связи» по журналу опросов. Сбой — только если номер
-  // молчал TRUNK_MIN_CHECKS проверок подряд и больше (или молчит сейчас уже столько);
-  // одиночные пропуски считаем отдельно как перерегистрации (blips).
-  function trunkIncidents(entries, names) {
-    const open = {}, all = [];
-    entries.forEach((entry) => {
-      if (entry.error) return;                       // опрос не прошёл — не считаем сбоем номера
-      const now = {};
-      (entry.down || []).forEach((x) => { now[x.number] = x; });
-      Object.keys(now).forEach((num) => {
-        if (!open[num]) open[num] = { number: num, name: now[num].name || names[num] || "", status: now[num].status, from: entry.at, to: null, n: 0 };
-        open[num].n++;
-      });
-      Object.keys(open).forEach((num) => { if (!now[num]) { open[num].to = entry.at; all.push(open[num]); delete open[num]; } });
-    });
-    Object.keys(open).forEach((num) => all.push(open[num]));   // ещё не восстановился
-    const incidents = all.filter((x) => x.n >= TRUNK_MIN_CHECKS).map((x) => { const o = Object.assign({}, x); delete o.n; return o; });
-    return { incidents, blips: all.length - incidents.length };
-  }
 
   // Сводка по номерам за календарные сутки МСК: сколько опросов было и какие номера
   // теряли регистрацию. Инцидент закрывается первой проверкой, где номер снова на связи.
