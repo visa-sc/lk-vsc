@@ -1336,7 +1336,7 @@ function checkPromo(code, listPrice, email, channel) {
     ? Math.round((Number(listPrice) || 0) * Number(p.pct) / 100)
     : Math.max(0, Number(p.rub) || 0);
   return { code, rub, pct: Number(p.pct) || 0, firstOnly: !!p.firstOnly, cost: !!p.cost, testPct: Number(p.testPct) || 0,
-    partner: p.partner || null };
+    partner: p.partner || null, noFloor: !!p.noFloor };   // noFloor: подарок без пола по себестоимости (16.12.2026)
 }
 function usePromo(code) {
   code = String(code || "").trim().toUpperCase();
@@ -1452,7 +1452,8 @@ function priceWithDiscounts({ listPrice, costRub, email, promoCode, refCode, use
       out.promoReason = "ref_not_new";
     }
   }
-  let afterDiscount = out.discountKind === "test" ? listPrice - out.discountRub : Math.max(floorRub, listPrice - out.discountRub);
+  const floorEff = (out.discountKind === "promo" && promo && promo.noFloor) ? Math.min(listPrice, MIN_PAY_RUB) : floorRub;
+  let afterDiscount = out.discountKind === "test" ? listPrice - out.discountRub : Math.max(floorEff, listPrice - out.discountRub);
   out.discountRub = listPrice - afterDiscount;          // если упёрлись в пол — показываем честную скидку
   // Скидка упёрлась в пол и вышла нулевой (пакеты дешевле 100 ₽, например вход
   // за 59 ₽) — промокод не засчитываем: иначе одноразовый код сгорит на такой
@@ -7043,6 +7044,7 @@ function mount(app, opts) {
       note: mine.length ? null : "Покупок по контакту не нашли. Попросите почту или телефон, на которые оформляли eSIM, или ссылку со страницы «Мои eSIM»." });
   });
   // Сверка ответа с состоянием eSIM клиента перед отправкой (16.12.2026). Возвращает список противоречий.
+  const _styleRefused = new Map();   // чат → когда ответ робота вернули как длинный (второй раз пропускаем)
   async function factGuard(contact, page, vid, text) {
     try {
       const mine = await ordersByContact(contact, page, vid).catch(() => []);
@@ -7053,10 +7055,15 @@ function mount(app, opts) {
   app.post("/esim/api/sup/reply", express.json({ limit: "32kb" }), async (req, res) => {
     const who = supGate(req, res); if (!who) return;
     const b = req.body || {};
-    const text = doctor.clean(String(b.text || "")).slice(0, 4000);
+    let text = doctor.clean(String(b.text || "")).slice(0, 4000);
     if (!text) return res.status(400).json({ success: false, message: "пустой ответ" });
     if (who === "agent") {
       const c0 = support.findChat(String(b.id || ""));
+      // без воды (16.12.2026): пустые фразы вырезаем, длинный ответ — один раз обратно на переписку
+      text = doctor.stripFiller(text);
+      const lng = doctor.styleProblems(text), lk = "len:" + String(b.id || "");
+      if (lng.length && !_styleRefused.has(lk)) { _styleRefused.set(lk, Date.now()); return res.json({ success: false, message: "ОТКАЗ, ответ не отправлен. " + lng[0] }); }
+      _styleRefused.delete(lk);
       const bad = c0 ? await factGuard(c0.contact, c0.page, c0.vid, text) : [];
       if (bad.length) return res.json({ success: false, message: "ОТКАЗ, ответ не отправлен: он противоречит данным. " + bad.join(" ") + " Перепиши строго по полю forClient (find или history)." });
     }
