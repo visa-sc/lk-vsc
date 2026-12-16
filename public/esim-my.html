@@ -73,6 +73,13 @@
   body.embed .backlink{display:inline-flex;align-items:center;gap:5px;text-decoration:none;color:var(--mut);
     font-size:13.5px;font-weight:600;margin:0 0 14px;}
   body.embed .backlink:hover{color:var(--accent);}
+  /* «‹ Все eSIM» для вошедшего (16.12.2026): стеклянная таблетка над карточкой */
+  body.mine:not(.embed) .backlink{display:flex;width:max-content;align-items:center;gap:3px;text-decoration:none;color:#14181f;font-size:14.5px;font-weight:600;
+    letter-spacing:-.01em;margin:-4px 0 -14px;padding:7px 15px 7px 9px;position:relative;z-index:2;border-radius:999px;background:rgba(255,255,255,.75);
+    border:1px solid rgba(17,24,39,.07);box-shadow:0 1px 2px rgba(16,24,40,.04),0 8px 22px -14px rgba(16,32,64,.3);
+    -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);transition:transform .12s ease,background .15s;}
+  body.mine:not(.embed) .backlink:active{transform:scale(.96);background:#fff;}
+  body.mine:not(.embed) .backlink svg{color:var(--accent);}
 
   .hdr{display:flex;align-items:center;justify-content:space-between;padding:20px 0 14px;}
   .brand{display:inline-flex;flex-direction:column;align-items:flex-start;text-decoration:none;color:var(--ink);}
@@ -1062,6 +1069,12 @@
       // 403/404 — ссылка правда недействительна; 5xx — оператор отвечает медленно, это временно (22.11.2026)
       if(!r.ok || !j || !j.success){ if(r.status >= 500) return (quiet && DATA) ? null : tempFail(); el("dead").classList.add("on"); return; }
       PAY=!!j.pay; DATA=j; YOU=j.you||null; render(j);
+      if(!EMBED && (j.acc || YOU)){
+        var ba = el("backAll");
+        ba.href = "/esim/account?all=1";
+        ba.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Все eSIM';
+        document.body.classList.add("mine");
+      }
       if(!quiet) payCheck();
       try{ window.voyoSendPurchase(j.conv); }catch(e){}
       // VOYO mobile на экране телефона: окно в первые два захода после покупки (esim-a2hs.js)

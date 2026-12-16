@@ -201,8 +201,17 @@
 '.vch-rate{display:flex;gap:6px;margin-top:8px;}' +
 '.vch-rate button{font:inherit;font-size:13px;font-weight:600;border:0;background:rgba(10,132,198,.09);color:#0a84c6;' +
   'border-radius:999px;padding:6px 16px;cursor:pointer;}' +
-'.vch-send{flex:none;padding:6px 12px max(12px,env(safe-area-inset-bottom,0px));}' +
-'.vch-row{display:flex;align-items:flex-end;gap:6px;background:#fff;border-radius:26px;padding:5px 5px 5px 8px;' +
+'.vch-send{flex:none;padding:6px 12px calc(20px + env(safe-area-inset-bottom,0px));}' +
+'.vch-kb .vch-send{padding-bottom:10px;}' +
+'.vch-clip{flex:0 0 36px;width:36px;height:40px;border:0;padding:0;background:transparent;color:#8d94a3;cursor:pointer;display:flex;align-items:center;justify-content:center;border-radius:50%;}' +
+'.vch-clip:active{color:#0a84c6;}' +
+'.vch-m .tx.f{padding:4px;}' +
+'.vch-m .tx.f .mt{position:absolute;right:10px;bottom:8px;top:auto;margin:0;background:rgba(0,0,0,.45);color:#fff;padding:0 6px;border-radius:9px;}' +
+'.vch-m .tx.f{position:relative;}' +
+'.vch-img{display:block;max-width:220px;max-height:280px;width:auto;height:auto;border-radius:14px;background:#e9edf3;min-width:80px;min-height:60px;object-fit:cover;}' +
+'.vch-doc{display:flex;align-items:center;gap:8px;padding:8px 10px 18px;color:#0a6ea8!important;text-decoration:none!important;font-weight:600;font-size:14px;word-break:break-word;}' +
+'.vch-m.wait .vch-img{opacity:.6;}' +
+'.vch-row{display:flex;align-items:flex-end;gap:6px;background:#fff;border-radius:26px;padding:5px 5px 5px 2px;' +
   'border:1px solid rgba(17,24,39,.05);box-shadow:0 1px 2px rgba(16,24,40,.05),0 14px 34px -14px rgba(16,32,64,.32);transition:box-shadow .15s;}' +
 '.vch-row:focus-within{box-shadow:0 0 0 3px rgba(10,132,198,.14),0 14px 34px -14px rgba(16,32,64,.32);}' +
 '.vsup-box .vch-row textarea{flex:1 1 0;min-width:0;width:auto;background:transparent;border:0;box-shadow:none;border-radius:18px;' +
@@ -215,6 +224,7 @@
 '.vch-note{font-size:11.5px;color:#8d94a3;text-align:center;margin:6px 0 0;}' +
 '.brand-vsc .vch-av{background:linear-gradient(135deg,#00a3d1,#007aa6);}';
 
+  var CLIP_SVG = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>';
   function cid() { try { return localStorage.getItem(CID_KEY) || ""; } catch (e) { return ""; } }
   function setCid(v) { try { if (v) localStorage.setItem(CID_KEY, v); } catch (e) {} }
   function readCache() { try { var c = JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); return c && c.cid === cid() ? c : null; } catch (e) { return null; } }
@@ -269,8 +279,15 @@
       var time = m.st === "wait" ? "отправляется" : m.st === "fail" ? "не отправилось" : hhmm(m.ts);
       // вопрос об оценке: две кнопки, пока не ответили (ответ необязателен)
       var rate = m.rate && !rated ? '<div class="vch-rate"><button type="button" data-rate="y">Да</button><button type="button" data-rate="n">Нет</button></div>' : "";
-      html += '<div class="vch-m ' + side + (first ? " first" : "") + st + '">' + who +
-        '<div class="tx">' + linkify(escT(m.text)) + '<span class="mt">' + time + "</span>" + rate + "</div></div>";
+      var body;
+      if (m.file && m.file.url) {
+        var u = escT(m.file.url);
+        body = '<div class="tx f">' + (m.file.img
+          ? '<a href="' + u + '" target="_blank" rel="noopener"><img class="vch-img" src="' + u + '" alt="Скриншот" loading="lazy"></a>'
+          : '<a class="vch-doc" href="' + u + '" target="_blank" rel="noopener">' + CLIP_SVG + escT(m.file.name || "Файл") + "</a>") +
+          '<span class="mt">' + time + "</span></div>";
+      } else body = '<div class="tx">' + linkify(escT(m.text)) + '<span class="mt">' + time + "</span>" + rate + "</div>";
+      html += '<div class="vch-m ' + side + (first ? " first" : "") + st + '">' + who + body + "</div>";
     });
     feed.innerHTML = html;
     Array.prototype.forEach.call(feed.querySelectorAll("[data-rate]"), function (btn) {
@@ -292,16 +309,16 @@
     var kb = vv && window.innerWidth < 620 && window.innerHeight - vv.height > 80;
     if (kb) {
       ovl.style.top = Math.round(vv.offsetTop) + "px"; ovl.style.bottom = "auto"; ovl.style.height = Math.round(vv.height) + "px";
-      chatBox.style.height = Math.round(vv.height) + "px"; chatBox.style.borderRadius = "0";
+      chatBox.style.height = Math.round(vv.height) + "px"; chatBox.style.borderRadius = "0"; chatBox.classList.add("vch-kb");
     } else {
-      ovl.style.top = ""; ovl.style.bottom = ""; ovl.style.height = ""; chatBox.style.height = ""; chatBox.style.borderRadius = "";
+      ovl.style.top = ""; ovl.style.bottom = ""; ovl.style.height = ""; chatBox.style.height = ""; chatBox.style.borderRadius = ""; chatBox.classList.remove("vch-kb");
     }
     var feed = chatBox.querySelector("#vchFeed"); if (feed) feed.scrollTop = feed.scrollHeight;
   }
   function unfit() {
     if (window.visualViewport) { window.visualViewport.removeEventListener("resize", fitViewport); window.visualViewport.removeEventListener("scroll", fitViewport); }
     if (ovl) { ovl.style.top = ""; ovl.style.bottom = ""; ovl.style.height = ""; ovl.classList.remove("vch-mode"); }
-    if (chatBox) { chatBox.style.height = ""; chatBox.style.borderRadius = ""; chatBox.classList.remove("vch"); }
+    if (chatBox) { chatBox.style.height = ""; chatBox.style.borderRadius = ""; chatBox.classList.remove("vch"); chatBox.classList.remove("vch-kb"); }
     chatBox = null;
   }
 
@@ -314,7 +331,9 @@
   '<div class="vch-tt"><b>Поддержка ' + brandName() + '</b><span><i></i>обычно отвечаем за несколько минут</span></div>' +
   '<button class="vch-x" type="button" aria-label="Закрыть">×</button></div>' +
 '<div class="vch-feed" id="vchFeed"></div>' +
-'<div class="vch-send"><div class="vch-row"><textarea id="vsupText" rows="1" placeholder="Сообщение"></textarea>' +
+'<div class="vch-send"><div class="vch-row"><button type="button" class="vch-clip" id="vchClip" aria-label="Прикрепить файл">' + CLIP_SVG + '</button>' +
+  '<input type="file" id="vchFile" accept="image/*,application/pdf" hidden>' +
+  '<textarea id="vsupText" rows="1" placeholder="Сообщение"></textarea>' +
   '<button type="button" class="vch-go" id="vsupSendChat" aria-label="Отправить" disabled>' +
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>' +
   "</button></div></div>");
@@ -372,6 +391,58 @@
       }
     }
     go.addEventListener("click", send);
+
+    // Файл: картинку сжимаем в браузере (длинная сторона до 1600 px, JPEG), PDF как есть до 5 МБ
+    var fileIn = box.querySelector("#vchFile");
+    box.querySelector("#vchClip").addEventListener("click", function () { fileIn.value = ""; fileIn.click(); });
+    function readData(f) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(r.result); }; r.onerror = no; r.readAsDataURL(f); }); }
+    function shrink(f) {
+      return new Promise(function (ok) {
+        var url = URL.createObjectURL(f), im = new Image();
+        im.onload = function () {
+          try {
+            var k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+            var c = document.createElement("canvas"); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+            var x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+            ok(c.toDataURL("image/jpeg", 0.85));
+          } catch (e) { ok(null); }
+          URL.revokeObjectURL(url);
+        };
+        im.onerror = function () { URL.revokeObjectURL(url); ok(null); };
+        im.src = url;
+      });
+    }
+    fileIn.addEventListener("change", async function () {
+      var f = fileIn.files && fileIn.files[0];
+      if (!f) return;
+      var isImg = /^image\//.test(f.type) || /\.(heic|heif|jpe?g|png|webp|gif)$/i.test(f.name);
+      var isPdf = f.type === "application/pdf" || /\.pdf$/i.test(f.name);
+      var c0 = readCache();
+      function fail(why) {
+        mine.st = "fail"; render(c0 ? c0.messages : [], c0 && c0.rated);
+        pending = pending.filter(function (x) { return x !== mine; });
+        setTimeout(function () { var c2 = readCache(); lastSig = ""; render(c2 ? c2.messages : [], c2 && c2.rated); }, 2500);
+        if (why) alert(why);
+      }
+      var mine = { from: "client", text: "", ts: Date.now(), st: "wait",
+        file: { url: isImg ? URL.createObjectURL(f) : "#", name: f.name, img: isImg } };
+      if (!isImg && !isPdf) { return alert("Можно прикрепить картинку или PDF."); }
+      if (isPdf && f.size > 5 * 1024 * 1024) { return alert("Файл больше 5 МБ."); }
+      pending.push(mine); render(c0 ? c0.messages : [], c0 && c0.rated);
+      try {
+        var data = isImg ? await shrink(f) : await readData(f);
+        if (!data && isImg && f.size <= 5 * 1024 * 1024) data = await readData(f);   // браузер не смог открыть (например, HEIC) — отправляем как есть
+        if (!data) return fail("Не получилось открыть файл.");
+        var r = await fetch("/esim/api/chat/file", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+          body: JSON.stringify({ cid: cid(), data: data, name: f.name, page: location.pathname + location.search,
+            vid: (function () { try { return localStorage.getItem("voyo_vid") || ""; } catch (_) { return ""; } })() }) });
+        var j = await r.json().catch(function () { return null; });
+        if (!j || !j.success) return fail(j && j.message);
+        pending = pending.filter(function (x) { return x !== mine; });
+        setCid(j.cid); writeCache(j.messages || [], j.rated); lastSig = "";
+        render(j.messages || [], j.rated);
+      } catch (e) { fail(); }
+    });
     ta.addEventListener("keydown", function (e) {
       // на компьютере Enter отправляет, Shift+Enter — новая строка; на телефоне Enter — новая строка
       var desk = window.matchMedia && window.matchMedia("(pointer:fine)").matches;

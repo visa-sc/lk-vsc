@@ -4000,6 +4000,7 @@ function mount(app, opts) {
       if (!chat || !chat.messages || !chat.messages.length) return;
       const last = chat.messages.filter((m) => m.from === "client").pop();
       if (!last) return;
+      if (last.file) { callOperator(chat, last.file.img ? "клиент прислал скриншот в чат" : "клиент прислал файл в чат"); return; }
       // по человеку есть план оператора — действуем по нему
       if (await casePlanAnswer(chat, last).catch((e) => { console.error("esim план:", e.message); return false; })) return;
       if (THANKS_RE.test(last.text) && last.text.length < 60) return;   // человеку уже хорошо
@@ -4154,6 +4155,49 @@ function mount(app, opts) {
 
   // человек открыл чат — заодно заглядываем в почту, чтобы ответ появился сразу
   let _lastPeek = 0;
+  // ── Файл в чат поддержки (16.12.2026, Андрей: «добавь возможность прикрепить файл, скрин») ──
+  // Картинки браузер сжимает сам до ~1600 px, PDF до 5 МБ. Лежат в .esim/chatfiles, открываются
+  // только по подписанной ссылке. Не чаще 20 файлов в час с одного адреса.
+  const CHATFILE_DIR = path.join(DIR, "chatfiles");
+  const chatFileKey = (name) => crypto.createHmac("sha256", LINK_SECRET).update("cf:" + name).digest("hex").slice(0, 16);
+  const _cfHits = new Map();
+  app.post("/esim/api/chat/file", express.json({ limit: "9mb" }), (req, res) => {
+    try {
+      const ip = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || "?";
+      const now = Date.now(), h = (_cfHits.get(ip) || []).filter((t) => now - t < 3600e3);
+      if (h.length >= 20) return res.status(429).json({ success: false, message: "Слишком много файлов, попробуйте позже." });
+      const b = req.body || {};
+      const m = /^data:(image\/(png|jpe?g|webp|gif|heic)|application\/pdf);base64,([A-Za-z0-9+/=]+)$/i.exec(String(b.data || ""));
+      if (!m) return res.status(400).json({ success: false, message: "Можно картинку или PDF." });
+      const buf = Buffer.from(m[3], "base64");
+      if (!buf.length || buf.length > 6 * 1024 * 1024) return res.status(400).json({ success: false, message: "Файл больше 5 МБ." });
+      h.push(now); _cfHits.set(ip, h);
+      const ext = m[2] ? m[2].toLowerCase().replace("jpeg", "jpg") : "pdf";
+      const id = String(b.cid || "").replace(/[^a-f0-9]/gi, "").slice(0, 12) || support.newChatId();
+      const f = id + "-" + crypto.randomBytes(5).toString("hex") + "." + ext;
+      fs.mkdirSync(CHATFILE_DIR, { recursive: true });
+      fs.writeFileSync(path.join(CHATFILE_DIR, f), buf);
+      const url = "/esim/api/chat/f/" + f + "?k=" + chatFileKey(f);
+      const name = String(b.name || (m[2] ? "скриншот" : "файл.pdf")).replace(/[\r\n]/g, " ").slice(0, 100);
+      const owner = readSession(req) || "";
+      const chat = support.clientMessage({
+        id, text: (m[2] ? "Скриншот: " : "Файл " + name + ": ") + BASE_URL + url, page: b.page, contact: owner || undefined, vid: b.vid, owner: owner || undefined,
+        ua: req.headers["user-agent"], ip, file: { url, name, img: !!m[2], f },
+      });
+      if (!chat) return res.status(400).json({ success: false });
+      support.flushQueue(opts && opts.sendMail).catch(() => {});
+      chatAutoAnswer(chat).catch(() => {});
+      res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-80), rated: !!chat.rate });
+    } catch (e) { res.status(500).json({ success: false, message: e.message }); }
+  });
+  app.get("/esim/api/chat/f/:name", (req, res) => {
+    const name = String(req.params.name || "");
+    if (!/^[a-f0-9]{1,12}-[a-f0-9]{10}\.(png|jpg|webp|gif|heic|pdf)$/.test(name) || String(req.query.k || "") !== chatFileKey(name)) return res.status(404).end();
+    res.set("Cache-Control", "private, max-age=86400");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.sendFile(path.join(CHATFILE_DIR, name), { dotfiles: "allow" }, (err) => { if (err && !res.headersSent) res.status(404).end(); });
+  });
+
   app.get("/esim/api/chat/poll", (req, res) => {
     if (Date.now() - _lastPeek > 120000) { _lastPeek = Date.now(); support.pollMailbox().catch(() => {}); }
     let chat = support.findChat(String(req.query.cid || ""));
@@ -6876,7 +6920,7 @@ function mount(app, opts) {
     let dossier = null;
     try { dossier = doctor.dossier({ messages: c.messages, orders: mine, states: raw, ua: c.ua, ip: c.ip }); } catch (_) {}
     res.json({ success: true, chat: Object.assign(supChatShort(c), { ua: c.ua || null,
-      messages: (c.messages || []).map((m) => ({ from: m.from === "client" ? "клиент" : m.from === "operator" ? "оператор" + (m.by ? " (" + m.by + ")" : "") : "робот", text: m.text, ts: m.ts })) }),
+      messages: (c.messages || []).map((m) => ({ from: m.from === "client" ? "клиент" : m.from === "operator" ? "оператор" + (m.by ? " (" + m.by + ")" : "") : "робот", text: m.text, ts: m.ts, file: m.file ? { name: m.file.name, img: m.file.img, f: m.file.f } : undefined })) }),
       staffNotes: c.staffNotes || [], orders: mine.slice(0, 10).map(supOrder), states, dossier,
       note: mine.length ? null : "Покупок по контакту не нашли. Попросите почту или телефон, на которые оформляли eSIM, или ссылку со страницы «Мои eSIM»." });
   });

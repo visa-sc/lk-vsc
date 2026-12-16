@@ -141,7 +141,7 @@ function findChat(id) { return loadChats().find((c) => c.id === String(id || "")
 function newChatId() { return crypto.randomBytes(4).toString("hex"); }
 
 // Сообщение от клиента: кладём в чат, отвечаем автоответом, письмо — в очередь
-function clientMessage({ id, text, page, ua, ip, contact, tgChatId, vid, owner }) {
+function clientMessage({ id, text, page, ua, ip, contact, tgChatId, vid, owner, file }) {
   const list = loadChats();
   let chat = list.find((c) => c.id === id);
   if (!chat) {
@@ -168,7 +168,10 @@ function clientMessage({ id, text, page, ua, ip, contact, tgChatId, vid, owner }
   const clean = String(text || "").slice(0, 4000).trim();
   if (!clean) return null;
   const first = !chat.messages.length;
-  chat.messages.push({ from: "client", text: clean, ts: Date.now() });
+  // файл из чата на сайте (16.12.2026): в text ссылка для сотрудников и писем, в file — для окна чата и робота
+  const msg = { from: "client", text: clean, ts: Date.now() };
+  if (file && file.url) msg.file = { url: String(file.url).slice(0, 300), name: String(file.name || "").slice(0, 120), img: !!file.img, f: String(file.f || "").slice(0, 80) };
+  chat.messages.push(msg);
   // на первое сообщение подтверждаем приём, дальше в переписку не лезем
   if (first) chat.messages.push({ from: "bot", text: AUTO_REPLY, ts: Date.now() + 1 });
   chat.lastAt = Date.now();

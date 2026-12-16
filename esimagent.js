@@ -332,7 +332,18 @@ async function handleChat(chat, why, fallback) {
   if (!on() || capReached()) return false;
   const data = await sup("GET", "/esim/api/sup/chat?id=" + q(chat.id));
   if (!data || !data.success) return false;
-  const res = await run({ type: "chat", id: chat.id, why }, brief("чат поддержки", data, why),
+  // скриншот из чата (16.12.2026): последний присланный клиентом за сутки показываем модели картинкой
+  let content = brief("чат поддержки", data, why);
+  try {
+    const all = (data.chat && data.chat.messages) || data.messages || [];
+    const shot = all.filter((m) => m && (m.from === "client" || m.from === "клиент") && m.file && m.file.img && m.file.f && Date.now() - (m.ts || 0) < 864e5).pop();
+    const fp = shot && path.join(DIR, "chatfiles", path.basename(shot.file.f));
+    const mt = fp && { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" }[fp.split(".").pop()];
+    if (mt && fs.statSync(fp).size < 3.5e6)
+      content = [{ type: "image", source: { type: "base64", media_type: mt, data: fs.readFileSync(fp).toString("base64") } },
+        { type: "text", text: "Скриншот, который клиент прислал в чат, выше.\n\n" + content }];
+  } catch (_) {}
+  const res = await run({ type: "chat", id: chat.id, why }, content,
     () => handleChat({ id: chat.id }, "клиент дописал, пока робот разбирал", fallback));
   if (!res.ok && !res.busy && fallback && !shadow()) fallback("робот поддержки не справился: " + (res.err || "без ответа клиенту"));
   return true;

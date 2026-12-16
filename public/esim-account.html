@@ -318,6 +318,7 @@
   var qs = new URLSearchParams(location.search);
   var E = qs.get("e")||"", T = qs.get("t")||"";
   var EMBED = qs.get("embed") === "1";
+  var ALL = qs.get("all") === "1";   // «‹ Все eSIM» со страницы eSIM: список, даже если eSIM одна
   var LK = qs.get("lk") === "1";   // ссылка из письма, отправленная из клиентского ЛК
   if(EMBED) document.body.classList.add("embed");
   function keepEmbed(u){ return EMBED ? (u + (u.indexOf("?") >= 0 ? "&" : "?") + "embed=1") : u; }
@@ -397,6 +398,8 @@
       // 09.12.2026: действующие сверху, закончившиеся и аннулированные ниже (порядок внутри групп прежний)
       var ended = function(s){ return s.expired || s.cancelled || s.usedUp ? 1 : 0; };
       j.esims = j.esims.map(function(s, k){ return [s, k]; }).sort(function(a, b){ return ended(a[0]) - ended(b[0]) || a[1] - b[1]; }).map(function(x){ return x[0]; });
+      // одна действующая eSIM — сразу она, без списка из одной карточки (в ЛК визы и из «Бонусов» — как было)
+      if(!EMBED && !ALL && !location.hash && j.email && j.esims.length === 1 && !ended(j.esims[0]) && j.esims[0].url){ location.replace(j.esims[0].url); return; }
       j.esims.forEach(function(s, i){
         var a = document.createElement("a");
         a.className="card esim" + (s.expired || s.cancelled || s.usedUp ? " exp" : ""); a.href=keepEmbed(s.url);
