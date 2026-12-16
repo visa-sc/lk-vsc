@@ -4576,7 +4576,8 @@
       });
 
       // Вернулись по ссылке из письма (/cabinet#esim) — сразу открываем раздел
-      if (location.hash === "#esim") { go("esim"); try { history.replaceState(null, "", "/cabinet"); } catch (_) {} }
+      // по ссылке человек возвращается к своим eSIM — сразу вкладка «Мои eSIM» (16.12.2026, Андрей)
+      if (location.hash === "#esim") { go("esim"); esimGo("my"); try { history.replaceState(null, "", "/cabinet"); } catch (_) {} }
       if (location.hash === "#cards") { go("cards"); try { history.replaceState(null, "", "/cabinet"); } catch (_) {} }
 
       window.addEventListener("scroll", watch, { passive: true });
