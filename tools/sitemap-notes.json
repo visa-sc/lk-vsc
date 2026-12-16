@@ -1184,6 +1184,12 @@
       "what": "Наши номера на изменённых страницах трёх сайтов стоят ссылкой tel:, а не простым текстом. Новые находки — один раз в комнату Петрова, без писем",
       "when": "каждые 30 мин",
       "where": "/root/look/plainphone-watch.js → plainphone-watch.json, журнал /var/log/plainphone-watch.log"
+    },
+    {
+      "name": "Директ «только чтение» для сайтов Петрова",
+      "what": "Канал к API Яндекс.Директа на 127.0.0.1:3017: отчёты и method get пропускает, любые правки — 403. Ключа у сайтов visa-sc/spb/ekb и у Петрова больше нет (решение Андрея 16.12.2026)",
+      "when": "постоянно (pm2 direct-ro)",
+      "where": "tools/directRoProxy.js, журнал /var/log/direct-ro-proxy.log; сайты: SPBCOPY_DIRECT_PROXY в .env"
     }
   ],
   "storage": [
