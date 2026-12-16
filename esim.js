@@ -3696,6 +3696,15 @@ function mount(app, opts) {
     if (o.cardRefund) return res.json({ success: false, message: "заявка по этой покупке уже есть", cardRefund: o.cardRefund });
     if (supClientRefund(o) > 0) return res.json({ success: false, message: "по этой покупке клиенту уже возвращали деньги" });
     if (!o.annulledAt) return res.json({ success: false, message: "сначала аннулировать eSIM у поставщика (annul), потом заявка" });
+    // 16.12.2026: проверка на прогоне показала — робот вернул бы деньги по собственной инициативе за покупки, которые
+    // сотрудники отменили по своим причинам («покупка Андрея, лишняя»). Робот возвращает только по просьбе клиента:
+    // annul с clientAsked или кнопка «вернуть деньги» на странице обращения. Служебные и тестовые покупки — никогда.
+    if (who === "agent") {
+      if (isTestOrder(o)) return res.json({ success: false, message: "служебная или тестовая покупка: робот деньги по ней не возвращает" });
+      const pressed = readJson(HELP_FILE, []).some((h) => h && h.refundOrder === o.id);
+      if (!o.clientAsked && !pressed) return res.json({ success: false, message: "по этой покупке клиент деньги не просил: её аннулировали по другой причине (" +
+        String(o.annulResult || "").slice(0, 120) + "). Возврат роботом — только за покупку, по которой человек сам попросил деньги (annul с clientAsked)." });
+    }
     if (/использован|пользовались/.test(String(o.annulResult || ""))) return res.json({ success: false, message: "пакетом пользовались — поставщик деньги не вернёт, на карту не возвращаем" });
     const rub = Number(o.priceRub);
     const rec = patchOrder(o.id, (x) => { x.cardRefund = { askedAt: Date.now(), by: SUP_NAME[who] || who, rub,
@@ -3727,6 +3736,7 @@ function mount(app, opts) {
         const r = o.cardRefund;
         let why = "";
         if (!autoRefundOn()) why = "автовозврат выключен (ESIM_AUTO_REFUND=0)";
+        else if (isTestOrder(o)) why = "служебная или тестовая покупка: автоматически не возвращаем";
         else if (r.rub > autoMax()) why = "сумма " + r.rub + " ₽ выше лимита автовозврата " + autoMax() + " ₽";
         else if (autoRefundedToday() + r.rub > autoDay()) why = "дневной лимит автовозвратов " + autoDay() + " ₽ исчерпан";
         else if (r.startedAt && !r.bankError) why = "прошлая попытка возврата оборвалась, проверьте в кабинете Т-Банка, не прошёл ли он";
@@ -7080,7 +7090,32 @@ function mount(app, opts) {
     const all = readJson(ORDERS_FILE, []).filter((o) => o.status === "done" && o.mmOrderId);
     let mine = all.filter((o) => [o.id, o.mmOrderId, o.iccid, o.parentOrderId].some((v) => v && String(v) === q));
     if (!mine.length) mine = await ordersByContact(q, "").catch(() => []);
-    res.json({ success: true, orders: mine.slice(0, 20).map(supOrder), states: mine.length ? await supStates(mine) : [] });
+    // 16.12.2026: «оплатил, а eSIM нет» — робот должен видеть и неоплаченные попытки, и оплаченные без выдачи.
+    // Раньше find отдавал только выданные заказы, и на такой вопрос выходило «покупок не нашли».
+    let notDelivered = [], payAttempts = [];
+    try {
+      const ql = q.toLowerCase(), qph = q.replace(/\D/g, "").length >= 10 ? q.replace(/\D/g, "").slice(-10) : "";
+      const near = (o) => [o.id, o.mmOrderId, o.tgChatId].some((v) => v && String(v) === q) ||
+        (o.email && normEmail(o.email) === normEmail(ql)) || (qph && String(o.phone || "").replace(/\D/g, "").slice(-10) === qph) ||
+        mine.some((m) => (m.email && normEmail(m.email) === normEmail(o.email || "")) || (m.tgChatId && m.tgChatId === o.tgChatId));
+      const tt = (ms) => ms ? new Date(ms + 3 * 3600e3).toISOString().slice(0, 16).replace("T", " ") + " МСК" : null;
+      const rest = readJson(ORDERS_FILE, []).filter((o) => o.status !== "done" && o.status !== "canceled" && (Date.now() - (o.ts || 0)) < 14 * 864e5 && near(o));
+      notDelivered = rest.filter((o) => o.status === "paid_failed" || o.status === "fulfilling")
+        .map((o) => ({ order: o.id, label: o.label, rub: o.payTotalRub || o.priceRub, status: o.status === "fulfilling" ? "выдаётся сейчас" : "оплачен, выдача не удалась",
+          error: o.error || null, paidAt: tt(o.paidAt || o.ts) }));
+      const fails = readJson(PAYFAILS_FILE, []);
+      for (const o of rest.filter((x) => x.status === "pending").sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, 3)) {
+        let bank = null;
+        if (o.paymentId) { try { const s = await tbank.getState(o.paymentId, o.terminal); bank = (s && (s.Status || s.status)) || null; } catch (_) {} }
+        const pf = fails.find((f) => f.orderId === o.id);
+        payAttempts.push({ order: o.id, label: o.label, rub: o.payTotalRub || o.priceRub, startedAt: tt(o.ts), bankStatus: bank,
+          why: (o.payFail && o.payFail.why) || (pf && pf.why) || null,
+          meaning: bank === "CONFIRMED" || bank === "AUTHORIZED" ? "БАНК ПРИНЯЛ ОПЛАТУ, А eSIM НЕ ВЫДАНА: критично, escalate" :
+            "оплата не завершена: деньги не списаны (если банк временно заблокировал сумму, он снимет блокировку сам); можно оплатить заново" });
+      }
+    } catch (e) { console.error("sup/find попытки:", e.message); }
+    res.json({ success: true, orders: mine.slice(0, 20).map(supOrder), states: mine.length ? await supStates(mine) : [],
+      notDelivered, payAttempts });
   });
 
   app.get("/esim/api/ro", (req, res) => {
