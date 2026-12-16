@@ -165,6 +165,36 @@
     document.body.appendChild(nav);
     document.body.classList.add("vn-on");
 
+    // Подпись внизу страницы («VOYO mobile · сервис компании…») стоит на одинаковом расстоянии от блока
+    // над ней и от нижнего меню (16.12.2026, Андрей). Было 18 px сверху и 96 px снизу: под меню оставлен
+    // запас и на отступ страницы, и на само меню. Меряем после отрисовки и подрезаем пустоту под подписью.
+    function fitFoot() {
+      sp.style.height = "";
+      if (window.innerWidth > 760 || getComputedStyle(sp).display === "none") return;
+      var feet = [].filter.call(document.querySelectorAll(".foot"), function (e) { return e.offsetParent !== null && e.getBoundingClientRect().height > 0; });
+      var f = feet[feet.length - 1];
+      if (!f) return;
+      var prev = f.previousElementSibling;
+      while (prev && (prev.offsetParent === null || !prev.getBoundingClientRect().height)) prev = prev.previousElementSibling;
+      var fr = f.getBoundingClientRect();
+      var above = prev ? fr.top - prev.getBoundingClientRect().bottom : parseFloat(getComputedStyle(f).marginTop) || 18;
+      if (!(above > 0)) return;
+      var docH = document.documentElement.scrollHeight;
+      var footBottom = fr.bottom + window.scrollY;
+      // внизу страницы меню всегда ужато до 50 px (.min), в коротких страницах — полное, 60 px; низ у меню неподвижен
+      var navTop = nav.getBoundingClientRect().bottom - (docH - window.innerHeight > 24 ? 50 : 60);
+      var gap = navTop - window.innerHeight + (docH - footBottom);   // зазор «подпись → меню», когда страница докручена до конца
+      var cut = gap - above;
+      if (cut <= 1) return;
+      sp.style.height = Math.max(0, sp.offsetHeight - cut) + "px";
+    }
+    var _ff = null;
+    function fitSoon() { clearTimeout(_ff); _ff = setTimeout(fitFoot, 120); }
+    window.addEventListener("load", fitSoon);
+    window.addEventListener("resize", fitSoon);
+    setTimeout(fitFoot, 50);
+    if (window.ResizeObserver) { try { new ResizeObserver(fitSoon).observe(document.body); } catch (e) {} }
+
     var openNow = "";
     function setAct(k) {
       [].forEach.call(nav.children, function (b) {

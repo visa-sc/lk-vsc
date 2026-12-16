@@ -3109,6 +3109,16 @@ function mount(app, opts) {
   }
   // Свои проверочные чаты письмами не беспокоим: 29.09.2026 тестовая переписка
   // с probe@example.com ушла Андрею как «нужен ответ в чате поддержки».
+  // Где идёт разговор — для робота и первой линии (16.12.2026): в чате витрины VSC (visa-sc.ru/esim, voyomobile.ru/vsc)
+  // сервис называется VSC mobile и покупку предлагаем там же, а не на voyomobile.ru.
+  function chatWhere(chat) {
+    if (!chat) return "чат на сайте";
+    if (chat.tgChatId) return "телеграм-бот";
+    const onVscSite = /(^|\.)visa-(sc|gum)\.ru$/i.test(chat.host || "");
+    if (onVscSite || chat.brand === "vsc" || /^\/vsc(\/|$|\?)|[?&]b=vsc/i.test(chat.page || ""))
+      return "чат на сайте VSC mobile (" + (onVscSite ? "visa-sc.ru/esim" : "voyomobile.ru/vsc") + ")";
+    return "чат на сайте";
+  }
   function isTestChat(chat) {
     if (chat && ((chat.tgChatId && MUTE_TG.indexOf(String(chat.tgChatId)) >= 0) ||
       (chat.vid && MUTE_VID.indexOf(String(chat.vid).toLowerCase()) >= 0))) return true;   // спам, см. MUTE_TG
@@ -3185,10 +3195,35 @@ function mount(app, opts) {
   const agentTestOn = () => { try { return Number(fs.readFileSync(path.join(DIR, "agent-test-until"), "utf8")) > Date.now(); } catch (_) { return false; } };
   const AGENT_NAME = "Робот поддержки";
   const AGENT_HOLD_TEXT = "Смотрю вашу eSIM и переписку, отвечу здесь через пару минут.";
+  // «печатает…» как в мессенджерах (16.12.2026, Андрей): пока первая линия или робот готовят ответ.
+  // Живёт в памяти: после перезапуска просто пропадёт. Снимается ответом в чат или по сроку.
+  // В телеграме то же самое — родное «печатает…» (sendChatAction, держится 5 с, поэтому повторяем).
+  const _typing = new Map();   // id чата → до какого времени
+  const _tgTyping = new Map(); // id чата → таймер повтора для телеграма
+  function isTyping(id) {
+    const t = _typing.get(id);
+    if (!t) return false;
+    if (t < Date.now()) { _typing.delete(id); return false; }
+    return true;
+  }
+  function typingOff(id) {
+    _typing.delete(id);
+    const tm = _tgTyping.get(id); if (tm) { clearInterval(tm); _tgTyping.delete(id); }
+  }
+  function typingOn(chat, ms) {
+    if (!chat || !chat.id) return;
+    _typing.set(chat.id, Math.max(_typing.get(chat.id) || 0, Date.now() + (ms || 90000)));
+    if (chat.tgChatId && opts && opts.notifyTelegram && !_tgTyping.has(chat.id)) {
+      const ping = () => { if (!isTyping(chat.id)) return typingOff(chat.id); opts.notifyTelegram({ chatId: chat.tgChatId, kind: "typing" }).catch(() => {}); };
+      ping();
+      _tgTyping.set(chat.id, setInterval(ping, 4500));
+    }
+  }
   // несколько сообщений подряд — одно дело: ждём 20 секунд тишины, потом отдаём роботу
   const _agentTimers = new Map();
   function agentChatSoon(id, why) {
     clearTimeout(_agentTimers.get(id));
+    typingOn(support.findChat(id) || { id }, 5 * 60e3);
     _agentTimers.set(id, setTimeout(() => {
       _agentTimers.delete(id);
       const c = support.findChat(id);
@@ -3217,7 +3252,7 @@ function mount(app, opts) {
       mine = await ordersByContact(chat.contact, chat.page, chat.vid);
       st = mine.length ? await orderStates(mine) : [];
     } catch (_) {}
-    const seen = await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
+    const seen = await doctor.diagnose({ where: chatWhere(chat),
       messages: chat.messages, orders: mine, states: st,
       ua: chat.ua, ip: chat.ip, tried: [why], refundAllowed: false,
     }).catch((e) => { console.error("esim доктор:", e.message); return null; });
@@ -3386,7 +3421,7 @@ function mount(app, opts) {
       if (chat.autoDiag) tried.push("первый автоматический разбор человеку уже отправляли");
       if (chat.autoFix1) tried.push("подсказку про две включённые линии уже давали");
       if (!AUTO_REPLACE) tried.push("новую eSIM взамен мы НЕ выдаём: не обещай замену и другую eSIM, решай настройкой телефона (роуминг данных, ручной выбор сети, APN, перезагрузка), а если не помогло — передай оператору (action escalate)");
-      const seen = await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
+      const seen = await doctor.diagnose({ where: chatWhere(chat),
         messages: chat.messages, orders: mine, states: st,
         ua: chat.ua, ip: chat.ip, tried, refundAllowed: false,
       }).catch((e) => { console.error("esim доктор:", e.message); return null; });
@@ -3414,7 +3449,7 @@ function mount(app, opts) {
     // Деньги решает человек: отвечает модель по сути, а если ей нечем помочь,
     // зовём оператора. Пообещать возврат может только он.
     if (step >= 2) {
-      const seen = doctor.aiOn() ? await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
+      const seen = doctor.aiOn() ? await doctor.diagnose({ where: chatWhere(chat),
         messages: chat.messages, orders: mine, states: st, ua: chat.ua, ip: chat.ip,
         tried: ["замену другим оператором уже выдали, QR в чате выше"], refundAllowed: false,
       }).catch(() => null) : null;
@@ -3555,7 +3590,7 @@ function mount(app, opts) {
     const mine = await ordersByContact(chat.contact, chat.page, chat.vid).catch(() => []);
     const st = mine.length ? await orderStates(mine).catch(() => []) : [];
     const balanceStage = plan.stage === "balance";
-    const seen = await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
+    const seen = await doctor.diagnose({ where: chatWhere(chat),
       messages: chat.messages, orders: mine, states: st, ua: chat.ua, ip: chat.ip, refundAllowed: true,
       tried: [balanceStage
         ? "ПЛАН ОПЕРАТОРА. Мы вернули человеку " + plan.refundRub + " ₽ на баланс VOYO mobile за неиспользованную eSIM и предложили, если удобнее, вернуть на карту. " +
@@ -3613,7 +3648,7 @@ function mount(app, opts) {
     if (plan.kind !== "companion") return false;
     const mine = await ordersByContact(chat.contact, chat.page, chat.vid).catch(() => []);
     const st = mine.length ? await orderStates(mine).catch(() => []) : [];
-    const seen = await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
+    const seen = await doctor.diagnose({ where: chatWhere(chat),
       messages: chat.messages, orders: mine, states: st, ua: chat.ua, ip: chat.ip, refundAllowed: false,
       tried: ["ПЛАН ОПЕРАТОРА ПО ЭТОМУ ЧЕЛОВЕКУ. Он купил две eSIM, вторая была для его спутника. Мы ответили, что вторая, " +
         "похоже, уже стоит на другом устройстве, и попросили проверить телефон спутника. Как поступить с его ответом: " +
@@ -4035,6 +4070,11 @@ function mount(app, opts) {
   setInterval(() => { annulWatch().catch((x) => console.error("esim сторож аннулирования:", x.message)); }, 30 * 60 * 1000);
 
   async function chatAutoAnswer(chat) {
+    if (chat && chat.id) typingOn(chat, 90000);
+    try { await chatAutoAnswer0(chat); }
+    finally { if (chat && chat.id && !_agentTimers.has(chat.id) && !(_typing.get(chat.id) > Date.now() + 100000)) typingOff(chat.id); }
+  }
+  async function chatAutoAnswer0(chat) {
     try {
       if (!chat || !chat.messages || !chat.messages.length) return;
       const last = chat.messages.filter((m) => m.from === "client").pop();
@@ -4163,13 +4203,14 @@ function mount(app, opts) {
       const chat = support.clientMessage({
         id: String(b.cid || "").replace(/[^a-f0-9]/gi, "").slice(0, 12) || support.newChatId(),
         text: b.text, page: b.page, contact: b.contact || owner || undefined, vid: b.vid, owner: owner || undefined,
+        brand: b.brand === "vsc" ? "vsc" : undefined, host: req.hostname,
         ua: req.headers["user-agent"], ip: String(req.headers["x-forwarded-for"] || "").split(",")[0].trim(),
       });
       if (!chat) return res.status(400).json({ success: false });
       // в рабочее окно письмо уходит сразу, вне окна — ждёт своей очереди
       support.flushQueue(opts && opts.sendMail).catch(() => {});
       chatAutoAnswer(chat).catch(() => {});             // первая линия отвечает сама
-      res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-80), rated: !!chat.rate });
+      res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-80), rated: !!chat.rate, typing: isTyping(chat.id) });
     } catch (e) { res.status(500).json({ success: false, message: e.message }); }
   });
   // Обращение из телеграм-бота: тот же чат, но с привязкой к чату бота,
@@ -4303,7 +4344,7 @@ function mount(app, opts) {
     }
     res.set("Cache-Control", "no-store");
     if (!chat) return res.json({ success: true, messages: [] });
-    res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-80), rated: !!chat.rate });
+    res.json({ success: true, cid: chat.id, messages: chat.messages.slice(-80), rated: !!chat.rate, typing: isTyping(chat.id) });
   });
   // ── Оценка «Получилось решить вопрос?» ──
   // Спрашиваем один раз, когда переписка затихла на 6 часов и последнее слово за нами
@@ -4356,41 +4397,137 @@ function mount(app, opts) {
   // очередь писем и чтение ответов из почтового ящика
   setInterval(() => { support.flushQueue(opts && opts.sendMail).catch(() => {}); }, 60000);
   // ответ оператора из письма: в веб-чат он попадает сам, а из бота — досылаем в телеграм
+  // ── Копии ответов из чата на почту клиента (16.12.2026, Андрей: «ответы из чата дублируй клиенту на почту
+  // и дай опцию в письме отключить»). Раньше копия уходила только на ответ живого сотрудника и не чаще раза
+  // в 2 часа на ответы робота. Теперь — каждый ответ (оператор, робот, первая линия), но пачкой: ответы
+  // за 2 минуты собираются в одно письмо. Служебные строки («сообщение получено», «смотрю») не шлём.
+  // В письме ссылка «не присылать»: почта попадает в .esim/chat-mute.json, ответы остаются только в чате.
+  // Человек, который пишет нам письмами (mailCh), получает ответы как раньше — почта у него единственный канал.
+  const CHAT_MUTE_FILE = path.join(DIR, "chat-mute.json");
+  const chatMuted = (email) => !!email && !!(readJson(CHAT_MUTE_FILE, {})[normEmail(email)]);
+  const muteKey = (id) => crypto.createHmac("sha256", LINK_SECRET).update("chatmute:" + id).digest("hex").slice(0, 16);
+  const chatBrandName = (chat) => (chat && (chat.brand === "vsc" || /(^|\.)visa-(sc|gum)\.ru$/i.test(chat.host || "") || /^\/vsc(\/|$|\?)|[?&]b=vsc/i.test(chat.page || "")) ? "VSC mobile" : "VOYO mobile");
+  const chatBase = (chat) => /(^|\.)visa-(sc|gum)\.ru$/i.test((chat && chat.host) || "") ? "https://visa-sc.ru" :
+    (chat && /voyomobile\.com$/i.test(chat.host || "")) ? "https://voyomobile.com" : "https://voyomobile.ru";
+  const SERVICE_LINES = () => [support.AUTO_REPLY, AGENT_HOLD_TEXT, WAIT_TEXT, WAIT_TEXT_OFF];
+  const _copyQ = new Map();   // id чата → { texts, byAgent, timer }
+  async function chatMailTo(chat) {
+    let to = normEmail((String(chat.contact || "").match(/[^\s]+@[^\s]+/) || [])[0] || "") || normEmail(chat.owner || "");
+    if (!to) {
+      const mine = await ordersByContact(chat.contact, chat.page, chat.vid).catch(() => []);
+      to = normEmail((mine.find((o) => o.email) || {}).email || "");
+    }
+    return to;
+  }
+  function flushCopy(id) {
+    const q = _copyQ.get(id); _copyQ.delete(id);
+    if (!q || !q.texts.length) return;
+    (async () => {
+      const chat = support.findChat(id);
+      if (!chat) return;
+      const to = await chatMailTo(chat);
+      if (!to) return console.log("esim support: копия ответа не ушла, почты клиента нет, чат", id);
+      if (chatMuted(to)) return console.log("esim support: копии ответов отключены клиентом, чат", id);
+      if (to !== chat.mailTo) markChat(id, { mailTo: to });
+      const brand = chatBrandName(chat);
+      const muteUrl = chatBase(chat) + "/esim/api/chat/mute?c=" + id + "&k=" + muteKey(id) + (brand === "VSC mobile" ? "&b=vsc" : "");
+      const body = "Здравствуйте! " + (q.texts.length > 1 ? "Ответы" : "Ответ") + " поддержки " + brand + " в чате на сайте:\n\n" +
+        q.texts.join("\n\n").replace(/VOYO mobile/g, brand) +
+        "\n\nОтветить можно на это письмо или в том же чате на сайте.\n\n" + brand +
+        "\n\n—\nНе присылать ответы из чата на почту: " + muteUrl;
+      // то же письмом с оформлением: ответ плашкой, отключение — кнопкой, а не голой ссылкой (16.12.2026, Андрей)
+      const F = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;";
+      const html = '<div style="' + F + 'font-size:15px;line-height:1.55;color:#14181f;max-width:560px;">' +
+        '<p style="margin:0 0 14px;">Здравствуйте! ' + (q.texts.length > 1 ? "Ответы" : "Ответ") + " поддержки " + esc(brand) + " в чате на сайте:</p>" +
+        q.texts.map((t) => '<div style="background:#f2f5f9;border-radius:14px;padding:14px 16px;margin:0 0 10px;white-space:pre-wrap;">' +
+          esc(String(t).replace(/VOYO mobile/g, brand)) + "</div>").join("") +
+        '<p style="margin:16px 0 4px;">Ответить можно на это письмо или в том же чате на сайте.</p>' +
+        '<p style="margin:0 0 26px;color:#5d6675;">' + esc(brand) + "</p>" +
+        '<div style="border-top:1px solid #e6eaf0;padding-top:16px;">' +
+        '<a href="' + esc(muteUrl) + '" style="display:inline-block;padding:10px 18px;border-radius:12px;background:#eef3f8;color:#1c5f8a;' +
+        'text-decoration:none;font-weight:600;font-size:14px;">Не присылать ответы на почту</a>' +
+        '<div style="font-size:12px;color:#8d94a3;margin-top:8px;">Ответы останутся в чате на сайте.</div></div></div>';
+      const viaBox = q.byAgent && process.env.SMTP_USER;
+      const r = await opts.sendMail({ to, subject: brand + ": ответ поддержки" + (viaBox ? " [#" + id + "]" : ""), text: body, html,
+        replyTo: viaBox ? process.env.SMTP_USER : support.TO }).catch((e) => ({ ok: false, error: e.message }));
+      console.log("esim support: копия ответа на почту", to, "чат", id, "(" + q.texts.length + ")", r && r.ok === false ? "ОШИБКА " + r.error : "ок");
+    })().catch((e) => console.error("esim support copy:", e.message));
+  }
   support.onOperator((chat, text, kind) => {
     if (!chat || !opts) return;
+    if (text !== AGENT_HOLD_TEXT) typingOff(chat.id);   // ответ пришёл — «печатает…» снимаем
     if (chat.tgChatId) {
       if (opts.notifyTelegram) opts.notifyTelegram({ chatId: chat.tgChatId, kind: "support", text }).catch(() => {});
       return;
     }
-    // 08.12.2026: ответ человека в чате на сайте дублируем клиенту письмом. Клиентка в Дубае 07.12 закрыла
-    // сайт, и ответы оператора так и висели в чате, который она больше не открыла.
+    if (!opts.sendMail || isTestChat(chat)) return;   // проверочные и спам-чаты: копию на почту не шлём
+    if (SERVICE_LINES().indexOf(text) >= 0) return;
     // 16.12.2026: человек пишет письмами (последнее его сообщение пришло на почту) — почта единственный канал:
-    // шлём туда и ответы первой линии, и каждый ответ робота, ответ клиента вернётся в этот же чат по номеру в теме.
+    // каждый ответ сразу письмом, ответ клиента вернётся в этот же чат по номеру в теме.
     const lastClient = (chat.messages || []).filter((m) => m.from === "client").pop();
     const mailCh = !!(chat.mailAt && lastClient && Math.abs(lastClient.ts - chat.mailAt) < 60e3);
-    if (mailCh && kind === "bot" && (text === support.AUTO_REPLY || text === AGENT_HOLD_TEXT)) return;
-    if ((kind !== "operator" && !mailCh) || !opts.sendMail) return;
-    if (isTestChat(chat)) return;   // проверочные и спам-чаты: копию на почту не шлём
     const lastMsg = (chat.messages || []).slice(-1)[0] || {};
-    const byAgent = lastMsg.by === AGENT_NAME || (mailCh && kind === "bot");
-    if (byAgent && !mailCh) {
-      if (chat.agentMailAt && Date.now() - chat.agentMailAt < 2 * 3600e3) return;
-      markChat(chat.id, { agentMailAt: Date.now() });
+    const byAgent = lastMsg.by === AGENT_NAME || kind === "bot";
+    if (mailCh) {
+      (async () => {
+        const to = await chatMailTo(chat);
+        if (!to) return console.log("esim support: копия ответа не ушла, почты клиента нет, чат", chat.id);
+        const viaBox = byAgent && process.env.SMTP_USER;
+        const r = await opts.sendMail({ to, subject: chatBrandName(chat) + ": ответ поддержки" + (viaBox ? " [#" + chat.id + "]" : ""),
+          text: "Здравствуйте!\n\n" + text + "\n\nОтветить можно на это письмо.\n\n" + chatBrandName(chat),
+          replyTo: viaBox ? process.env.SMTP_USER : support.TO }).catch((e) => ({ ok: false, error: e.message }));
+        console.log("esim support: ответ письмом", to, "чат", chat.id, r && r.ok === false ? "ОШИБКА " + r.error : "ок");
+      })().catch((e) => console.error("esim support copy:", e.message));
+      return;
     }
+    let q = _copyQ.get(chat.id);
+    if (!q) { q = { texts: [], byAgent: false, timer: setTimeout(() => flushCopy(chat.id), 120000) }; _copyQ.set(chat.id, q); }
+    q.texts.push(text);
+    if (byAgent) q.byAgent = true;
+  });
+  // ссылка «не присылать ответы на почту»: сначала страница с кнопкой (почтовые сканеры открывают ссылки сами)
+  const mutePage = (brand, title, text, btn, c, k, on) => '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta name="robots" content="noindex"><title>' + esc(brand) + '</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f3f5f9;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#14181f}' +
+    '.c{background:#fff;border-radius:22px;padding:30px 26px;max-width:380px;margin:20px;text-align:center;box-shadow:0 10px 40px rgba(20,40,80,.08)}h1{font-size:21px;margin:0 0 10px}p{color:#5d6675;margin:0 0 22px}' +
+    'button{border:0;border-radius:14px;padding:14px 22px;font-family:inherit;font-weight:600;font-size:16px;color:#fff;background:linear-gradient(135deg,#1d5f8a,#3a9ac9);cursor:pointer;width:100%}small{display:block;margin-top:16px;color:#8d94a3}</style></head><body><div class="c">' +
+    '<h1>' + title + '</h1><p>' + text + '</p>' +
+    (btn ? '<form method="post"><input type="hidden" name="c" value="' + esc(c) + '"><input type="hidden" name="k" value="' + esc(k) + '"><input type="hidden" name="on" value="' + (on ? 1 : 0) + '"><button>' + btn + '</button></form>' : '') +
+    '<small>' + esc(brand) + '</small></div></body></html>';
+  function muteChat(req) {
+    const c = String((req.body && req.body.c) || req.query.c || "").replace(/[^a-f0-9]/gi, "").slice(0, 12);
+    const k = String((req.body && req.body.k) || req.query.k || "");
+    if (!c || k !== muteKey(c)) return null;
+    const chat = support.findChat(c);
+    return chat ? { c, k, chat } : null;
+  }
+  app.get("/esim/api/chat/mute", (req, res) => {
+    res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex");
+    const m = muteChat(req), brand = req.query.b === "vsc" ? "VSC mobile" : "VOYO mobile";
+    if (!m) return res.status(404).type("html").send(mutePage(brand, "Ссылка устарела", "Напишите нам в чат на сайте, отключим вручную.", "", "", "", false));
     (async () => {
-      let to = normEmail((String(chat.contact || "").match(/[^\s]+@[^\s]+/) || [])[0] || "");
-      if (!to) {
-        const mine = await ordersByContact(chat.contact, chat.page, chat.vid).catch(() => []);
-        to = normEmail((mine.find((o) => o.email) || {}).email || "");
-      }
-      if (!to) return console.log("esim support: копия ответа не ушла, почты клиента нет, чат", chat.id);
-      const body = mailCh ? "Здравствуйте!\n\n" + text + "\n\nОтветить можно на это письмо.\n\nVOYO mobile"
-        : "Здравствуйте! Ответ на ваш вопрос в чате на сайте:\n\n" + text + "\n\nОтветить можно на это письмо или в том же чате на сайте.\n\nVOYO mobile";
-      const viaBox = byAgent && process.env.SMTP_USER;
-      const r = await opts.sendMail({ to, subject: "VOYO mobile: ответ поддержки" + (viaBox ? " [#" + chat.id + "]" : ""), text: body,
-        replyTo: viaBox ? process.env.SMTP_USER : support.TO }).catch((e) => ({ ok: false, error: e.message }));
-      console.log("esim support: копия ответа на почту", to, "чат", chat.id, r && r.ok === false ? "ОШИБКА " + r.error : "ок");
-    })().catch((e) => console.error("esim support copy:", e.message));
+      const to = m.chat.mailTo || await chatMailTo(m.chat);
+      const muted = chatMuted(to);
+      res.type("html").send(muted
+        ? mutePage(brand, "Письма уже отключены", "Ответы поддержки приходят только в чат на сайте.", "Снова присылать на почту", m.c, m.k, true)
+        : mutePage(brand, "Не присылать ответы на почту?", "Ответы поддержки останутся в чате на сайте, письма с копиями приходить не будут.", "Отключить письма", m.c, m.k, false));
+    })().catch(() => res.status(500).send(""));
+  });
+  app.post("/esim/api/chat/mute", express.urlencoded({ extended: false, limit: "4kb" }), (req, res) => {
+    res.set("Cache-Control", "no-store").set("X-Robots-Tag", "noindex");
+    const m = muteChat(req), brand = req.query.b === "vsc" ? "VSC mobile" : "VOYO mobile";
+    if (!m) return res.status(404).type("html").send(mutePage(brand, "Ссылка устарела", "Напишите нам в чат на сайте, отключим вручную.", "", "", "", false));
+    (async () => {
+      const to = m.chat.mailTo || await chatMailTo(m.chat);
+      if (!to) return res.type("html").send(mutePage(brand, "Готово", "Почта к этому чату не привязана, писем не будет.", "", "", "", false));
+      const all = readJson(CHAT_MUTE_FILE, {});
+      const on = String(req.body.on || "") === "1";
+      if (on) delete all[to]; else all[to] = Date.now();
+      writeJson(CHAT_MUTE_FILE, all);
+      console.log("esim support: копии ответов на почту", on ? "включены" : "отключены", "чат", m.c);
+      res.type("html").send(on
+        ? mutePage(brand, "Письма снова включены", "Ответы из чата будут приходить и на почту.", "", "", "", false)
+        : mutePage(brand, "Письма отключены", "Ответы поддержки будут только в чате на сайте.", "Снова присылать на почту", m.c, m.k, true));
+    })().catch(() => res.status(500).send(""));
   });
   support.isCustomerMail((addr) => { const e = normEmail(addr); return !!e && readJson(ORDERS_FILE, []).some((o) => normEmail(o.email || "") === e); });
   support.onClientMail((id, text, from) => {
@@ -6978,7 +7115,7 @@ function mount(app, opts) {
     return !!(lastClient && !c.resolvedAt && (!lastOp || lastOp.ts < lastClient.ts) && (c.mailedAt || 0) >= (lastOp ? lastOp.ts : 0) && c.mailedAt);
   };
   const supChatShort = (c) => ({ id: c.id, started: c.ts, lastAt: c.lastAt || c.ts, contact: c.contact || null,
-    where: c.tgChatId ? "телеграм-бот" : "чат на сайте", page: c.page || null, waiting: waitingChat(c),
+    where: chatWhere(c), page: c.page || null, waiting: waitingChat(c),
     escalatedAt: c.mailedAt || null, resolvedAt: c.resolvedAt || null,
     last: ((c.messages || []).slice(-1)[0] || {}).text || "" });
   const caseLink = (id) => "https://voyomobile.ru/esim/case/" + id;
@@ -7389,7 +7526,7 @@ function mount(app, opts) {
           orders: p.orders.sort((a, b) => (a.paidAt || 0) - (b.paidAt || 0)).map((o) => Object.assign(supOrder(o), { status: o.status, giftFor: o.giftFor || null, giftBy: o.giftBy || null, cancelNote: o.cancelNote || null })),
           cases: p.cases.map((c) => ({ id: c.id, at: t(c.ts), problem: c.error, phone: c.model, tried: c.tried, refundAsked: !!c.refundAsked,
             reissuedAt: t(c.reissuedAt), operatorNote: c.note || null, internalNote: c.answeredNote || null, closed: !!c.answered || c.result === "ok", link: caseLink(c.id) })),
-          chats: p.chats.map((c) => ({ id: c.id, where: c.tgChatId ? "телеграм-бот" : "чат на сайте", from: t(c.ts), last: t(c.lastAt || c.ts), waiting: waitingChat(c),
+          chats: p.chats.map((c) => ({ id: c.id, where: chatWhere(c), from: t(c.ts), last: t(c.lastAt || c.ts), waiting: waitingChat(c),
             resolved: c.resolvedAt ? (c.resolvedBy || "") + " " + t(c.resolvedAt) : null, staffNotes: (c.staffNotes || []).map((n) => t(n.ts) + " " + n.by + ": " + n.text),
             messages: (c.messages || []).filter((m) => !(m.from === "bot" && m.text === support.AUTO_REPLY))
               .map((m) => t(m.ts) + " " + (m.from === "client" ? "клиент" : m.from === "operator" ? "оператор" + (m.by ? " (" + m.by + ")" : "") : "робот") + ": " + String(m.text || "").slice(0, 600)) })),

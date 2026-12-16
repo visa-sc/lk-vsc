@@ -1575,6 +1575,8 @@ function botStatus() {
 // слать некуда: почту мы у него не спрашиваем.
 async function notifyUsage({ chatId, kind, label, left, total, days, canTopup, myUrl, bonusRub, refCode }) {
   if (!ready() || !chatId) return;
+  // «печатает…» пока поддержка готовит ответ (16.12.2026): Telegram держит его 5 с, esim.js повторяет
+  if (kind === "typing") return tg("sendChatAction", { chat_id: chatId, action: "typing" }, { quiet: true, timeoutMs: 8000 }).catch(() => {});
   // ответ оператора на обращение из бота (esimchat.js → esim.js → сюда)
   if (kind === "support") {
     return send(chatId, "<b>Ответ поддержки VOYO mobile</b>\n\n" + esc(arguments[0].text || "") +

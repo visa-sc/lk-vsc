@@ -164,6 +164,7 @@
      затем свежая с сервера); вошедшему в кабинет сервер отдаёт его переписку и на другом устройстве. */
   var CID_KEY = "voyo_chat_id", CACHE_KEY = "voyo_chat_cache";
   var poll = null, lastSig = "", chatBox = null, pending = [];
+  var typingNow = false, fastT = null;   // «печатает…» от сервера (16.12.2026)
   var CHAT_CSS = '' +
 '.vsup-ovl.vch-mode{padding:0;align-items:flex-end;}' +
 '@media(min-width:620px){.vsup-ovl.vch-mode{align-items:center;padding:16px;}}' +
@@ -222,8 +223,22 @@
   'display:flex;align-items:center;justify-content:center;transition:filter .15s,opacity .15s;}' +
 '.vch-go:disabled{opacity:.45;cursor:default;}' +
 '.vch-note{font-size:11.5px;color:#8d94a3;text-align:center;margin:6px 0 0;}' +
-'.brand-vsc .vch-av{background:linear-gradient(135deg,#00a3d1,#007aa6);}';
+'.brand-vsc .vch-av{background:linear-gradient(135deg,#00a3d1,#007aa6);}' +
+'.vch-av{position:relative;}' +
+'.vch-av.vch-av-img,.brand-vsc .vch-av.vch-av-img{background:none;box-shadow:0 1px 3px rgba(16,40,80,.18);}' +
+'.vch-av-img svg{display:block;width:38px;height:38px;border-radius:50%;}' +
+'.vch-av:after{content:"";position:absolute;right:-1px;bottom:-1px;width:11px;height:11px;border-radius:50%;background:#34c759;border:2px solid #fff;box-sizing:border-box;}' +
+'.vch-tt span i{position:relative;}' +
+'.vch-tt span i:after{content:"";position:absolute;inset:0;border-radius:50%;background:#34c759;animation:vchPulse 2s ease-out infinite;}' +
+'@keyframes vchPulse{0%{transform:scale(1);opacity:.6}100%{transform:scale(2.6);opacity:0}}' +
+'.vch-tt span.typ{color:#0a84c6;}' +
+'.vch-typ .tx{display:inline-flex;align-items:center;gap:5px;padding:13px 15px;}' +
+'.vch-typ .tx i{width:7px;height:7px;border-radius:50%;background:#a3abb8;display:block;animation:vchDot 1.3s infinite ease-in-out;}' +
+'.vch-typ .tx i:nth-child(2){animation-delay:.18s}.vch-typ .tx i:nth-child(3){animation-delay:.36s}' +
+'@keyframes vchDot{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}';
 
+  // аватар поддержки (16.12.2026, Андрей: «аватар девушки, только не как из фотобанка»): рисунок, не фото чужого человека
+  var AV_SVG = "<svg width=\"38\" height=\"38\" aria-hidden=\"true\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><defs><clipPath id=\"vcA\"><circle cx=\"32\" cy=\"32\" r=\"32\"/></clipPath><linearGradient id=\"vcB\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#e6f2fb\"/><stop offset=\"1\" stop-color=\"#b7d9f0\"/></linearGradient><linearGradient id=\"vcH\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0\" stop-color=\"#6b4636\"/><stop offset=\"1\" stop-color=\"#3b251c\"/></linearGradient></defs><g clip-path=\"url(#vcA)\"><rect width=\"64\" height=\"64\" fill=\"url(#vcB)\"/><path d=\"M11.5 64C7.5 46 10.5 21.5 32 15.5c21.5 6 24.5 30.5 20.5 48.5Z\" fill=\"url(#vcH)\"/><path d=\"M28 40h8v8.6c-1.2 1.5-2.6 2.2-4 2.2s-2.8-.7-4-2.2Z\" fill=\"#eabf9f\"/><path d=\"M5.5 66c1.6-10.6 10.2-15.6 21.4-16.6 1.5 2.6 3.2 3.7 5.1 3.7s3.6-1.1 5.1-3.7C48.3 50.4 56.9 55.4 58.5 66Z\" fill=\"#2f86bf\"/><ellipse cx=\"32\" cy=\"31\" rx=\"10.4\" ry=\"12.4\" fill=\"#f6d5bd\"/><path d=\"M21 31.2c-.9-9.8 4.6-15.6 11.8-15.6 7.7 0 12.7 5.9 12 14.9-3.7-6-9.5-8.8-16-7.8-3.4 1.7-6.1 4.5-7.8 8.5Z\" fill=\"url(#vcH)\"/><path d=\"M21.5 26.5c-2.6 5.2-2.9 11.4-1.2 17.6l-3.2 1.4c-1.7-7.4-.5-14 4.4-19Z\" fill=\"url(#vcH)\"/><path d=\"M42.2 25c2.8 4.2 3.6 10 2.6 16.2l2.6-1.2c.8-6.6-.7-12-5.2-15Z\" fill=\"url(#vcH)\"/><path d=\"M26.5 20.6c3.4-2.6 8.6-3.2 12.6-.8\" fill=\"none\" stroke=\"#fff\" stroke-opacity=\".18\" stroke-width=\"1.2\" stroke-linecap=\"round\"/><path d=\"M25.4 28.4q2-1.2 4-.4M34.6 28q2-.8 4 .4\" fill=\"none\" stroke=\"#5a3a2d\" stroke-width=\".95\" stroke-linecap=\"round\"/><ellipse cx=\"27.7\" cy=\"31.9\" rx=\"1.2\" ry=\"1.5\" fill=\"#2b201b\"/><ellipse cx=\"36.3\" cy=\"31.9\" rx=\"1.2\" ry=\"1.5\" fill=\"#2b201b\"/><path d=\"M26 31.1q1.7-1.5 3.4-.1M34.6 31q1.7-1.4 3.4.1\" fill=\"none\" stroke=\"#2b201b\" stroke-width=\".8\" stroke-linecap=\"round\"/><path d=\"M32.2 33.6q-.7 1.9.5 2.3\" fill=\"none\" stroke=\"#dba68a\" stroke-width=\".85\" stroke-linecap=\"round\"/><circle cx=\"24.9\" cy=\"35.8\" r=\"2.1\" fill=\"#f0a08e\" opacity=\".33\"/><circle cx=\"39.1\" cy=\"35.8\" r=\"2.1\" fill=\"#f0a08e\" opacity=\".33\"/><path d=\"M29.1 38.1q2.9 2.5 5.8 0q-2.9.9-5.8 0Z\" fill=\"#d46f64\"/></g></svg>";
   var CLIP_SVG = '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex:none"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg>';
   function cid() { try { return localStorage.getItem(CID_KEY) || ""; } catch (e) { return ""; } }
   function setCid(v) { try { if (v) localStorage.setItem(CID_KEY, v); } catch (e) {} }
@@ -255,7 +270,7 @@
     var box = chatBox, feed = box && box.querySelector("#vchFeed");
     if (!feed) return;
     var all = messages.concat(pending);
-    var sig = all.length + "|" + (rated ? 1 : 0) + "|" + all.map(function (m) { return (m.ts || 0) + (m.st || ""); }).join(",");
+    var sig = all.length + "|" + (rated ? 1 : 0) + "|" + (typingNow ? 1 : 0) + "|" + all.map(function (m) { return (m.ts || 0) + (m.st || ""); }).join(",");
     if (sig === lastSig) return;
     lastSig = sig;
     var nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
@@ -288,6 +303,11 @@
       } else body = '<div class="tx">' + linkify(escT(m.text)) + '<span class="mt">' + time + "</span>" + rate + "</div>";
       html += '<div class="vch-m ' + side + (first ? " first" : "") + st + '">' + who + body + "</div>";
     });
+    // «печатает…»: три точки пузырём и подпись в шапке, как в мессенджерах
+    if (typingNow) html += '<div class="vch-m they vch-typ' + (prevFrom !== "they" ? " first" : "") + '">' +
+      (prevFrom !== "they" ? '<div class="who">' + brandName() + "</div>" : "") + '<div class="tx"><i></i><i></i><i></i></div></div>';
+    var stEl = box.querySelector("#vchSt");
+    if (stEl) { stEl.className = typingNow ? "typ" : ""; stEl.innerHTML = "<i></i>" + (typingNow ? "печатает…" : "онлайн, отвечаем за пару минут"); }
     feed.innerHTML = html;
     Array.prototype.forEach.call(feed.querySelectorAll("[data-rate]"), function (btn) {
       btn.addEventListener("click", function () {
@@ -326,8 +346,8 @@
     if (!css) { css = document.createElement("style"); css.id = "vch-css"; css.textContent = CHAT_CSS; document.head.appendChild(css); }
     var initial = brandName().charAt(0);
     var box = open('' +
-'<div class="vch-top"><div class="vch-av">' + initial + '</div>' +
-  '<div class="vch-tt"><b>Поддержка ' + brandName() + '</b><span><i></i>обычно отвечаем за несколько минут</span></div>' +
+'<div class="vch-top"><div class="vch-av vch-av-img">' + AV_SVG + '</div>' +
+  '<div class="vch-tt"><b>Поддержка ' + brandName() + '</b><span id="vchSt"><i></i>онлайн, отвечаем за пару минут</span></div>' +
   '<button class="vch-x" type="button" aria-label="Закрыть">×</button></div>' +
 '<div class="vch-feed" id="vchFeed"></div>' +
 '<div class="vch-send"><div class="vch-row"><button type="button" class="vch-clip" id="vchClip" aria-label="Прикрепить файл">' + CLIP_SVG + '</button>' +
@@ -338,7 +358,7 @@
   "</button></div></div>");
     box.classList.add("vch");
     ovl.classList.add("vch-mode");
-    chatBox = box; lastSig = ""; pending = [];
+    chatBox = box; lastSig = ""; pending = []; typingNow = false;
     box.querySelector(".vch-x").addEventListener("click", close);
 
     // сразу — прошлая переписка из памяти браузера, затем свежая с сервера
@@ -353,10 +373,14 @@
         if (j && j.success) {
           if (j.cid && j.cid !== id) setCid(j.cid);    // своя переписка из кабинета на новом устройстве
           if (j.cid) writeCache(j.messages || [], j.rated);
+          typingNow = !!j.typing;
           render(j.messages || [], j.rated);
+          fastPoll();
         }
       } catch (e) {}
     }
+    // пока «печатает» — спрашиваем чаще, чтобы ответ появился сразу
+    function fastPoll() { clearTimeout(fastT); fastT = null; if (typingNow && chatBox) fastT = setTimeout(function () { if (!document.hidden) refresh(); }, 2000); }
     refresh();
     stopPoll();
     poll = setInterval(function () { if (!document.hidden) refresh(); }, 5000);
@@ -374,13 +398,15 @@
       var c0 = readCache(); render(c0 ? c0.messages : [], c0 && c0.rated);
       try {
         var r = await fetch("/esim/api/chat/send", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
-          body: JSON.stringify({ cid: cid(), text: text, page: location.pathname + location.search,
+          body: JSON.stringify({ cid: cid(), text: text, page: location.pathname + location.search, brand: window.VOYO_BRAND || "",
             vid: (function () { try { return localStorage.getItem("voyo_vid") || ""; } catch (_) { return ""; } })() }) });
         var j = await r.json();
         if (!j || !j.success) throw new Error("fail");
         pending = pending.filter(function (x) { return x !== mine; });
         setCid(j.cid); writeCache(j.messages || [], j.rated);
+        typingNow = !!j.typing;
         render(j.messages || [], j.rated);
+        fastPoll();
       } catch (e) {
         mine.st = "fail";
         var c1 = readCache(); render(c1 ? c1.messages : [], c1 && c1.rated);
