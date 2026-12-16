@@ -1116,10 +1116,21 @@
     ".wz-dots{display:flex;gap:5px;}.wz-dots i{width:7px;height:7px;border-radius:50%;background:#cfe0ee;transition:background .2s,width .2s;}" +
     ".wz-dots i.on{background:var(--accent,#0a84c6);width:18px;border-radius:4px;}" +
     ".wz-cnt{font-size:12px;font-weight:600;color:#8d94a3;}" +
-    ".wz-nav{display:flex;gap:8px;margin-top:10px;}" +
-    ".wz-nav button{flex:1;font:inherit;font-size:14px;font-weight:700;border-radius:12px;padding:11px 10px;cursor:pointer;border:0;}" +
-    ".wz-nav .wz-b{background:#fff;color:#3a4356;border:1px solid #dfe7f0;flex:0 0 34%;}" +
-    ".wz-nav .wz-n{background:linear-gradient(135deg,#2aa6e0,#0a84c6);color:#fff;}" +
+    ".wz-nav{position:relative;display:flex;justify-content:center;align-items:center;margin-top:16px;min-height:48px;}" +
+    ".wz-nav button{font:inherit;cursor:pointer;border:0;-webkit-tap-highlight-color:transparent;transition:transform .15s ease,box-shadow .2s ease,opacity .2s;}" +
+    ".wz-nav button:active{transform:scale(.96);}" +
+    ".wz-nav .wz-n{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:62%;height:48px;padding:0 28px;border-radius:999px;" +
+      "font-size:15.5px;font-weight:700;letter-spacing:.01em;color:#fff;background:var(--accent,#3589bd);" +
+      "background:linear-gradient(135deg,color-mix(in srgb,var(--accent,#3589bd) 72%,#fff),var(--accent,#3589bd) 55%,var(--accent-d,#2c6f96));" +
+      "box-shadow:0 8px 20px -8px color-mix(in srgb,var(--accent,#3589bd) 70%,transparent),inset 0 1px 0 rgba(255,255,255,.28);}" +
+    ".wz-nav .wz-n svg{width:17px;height:17px;transition:transform .2s;}" +
+    "@media (hover:hover){.wz-nav .wz-n:hover svg{transform:translateX(2px);}}" +
+    ".wz-nav .wz-b{position:absolute;left:0;top:50%;margin-top:-22px;width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;" +
+      "background:#fff;color:var(--accent-d,#2c6f96);box-shadow:0 2px 8px rgba(20,40,70,.08),inset 0 0 0 1px #e3ebf3;}" +
+    ".wz-nav .wz-b svg{width:18px;height:18px;}" +
+    ".wz-nav .wz-b.off{opacity:0;pointer-events:none;}" +
+    "@keyframes wzIn{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:none;}}" +
+    ".steps.wz .st2:not(.wz-off){animation:wzIn .28s ease;}" +
     ".wz-all{display:block;margin:10px auto 0;background:none;border:0;font:inherit;font-size:13px;font-weight:600;color:var(--accent,#0a84c6);cursor:pointer;padding:4px;}" +
     ".steps.wz .st2 .n{transition:transform .2s;}";
   document.head.appendChild(css);
@@ -1133,7 +1144,9 @@
     var top = document.createElement("div"); top.className = "wz-top";
     top.innerHTML = '<div class="wz-dots">' + items.map(function(){ return "<i></i>"; }).join("") + '</div><span class="wz-cnt"></span>';
     var nav = document.createElement("div"); nav.className = "wz-nav";
-    nav.innerHTML = '<button type="button" class="wz-b">Назад</button><button type="button" class="wz-n">Дальше</button>';
+    nav.innerHTML = '<button type="button" class="wz-b" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button><button type="button" class="wz-n"></button>';
+    var ARR = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
+    var OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
     var all = document.createElement("button"); all.type = "button"; all.className = "wz-all";
     var sth = box.querySelector(".sth");
     if (sth && sth.nextSibling) box.insertBefore(top, sth.nextSibling); else box.insertBefore(top, box.firstChild);
@@ -1147,8 +1160,8 @@
       if (man) man.classList.toggle("wz-off", on && cur !== 1);
       Array.prototype.forEach.call(top.querySelectorAll("i"), function(d, i){ d.classList.toggle("on", i === cur); });
       top.querySelector(".wz-cnt").textContent = "Шаг " + (cur + 1) + " из " + items.length;
-      bB.style.visibility = cur ? "visible" : "hidden";
-      bN.textContent = cur === items.length - 1 ? "Готово" : "Дальше";
+      bB.classList.toggle("off", !cur);
+      bN.innerHTML = cur === items.length - 1 ? "Готово" + OK : "Далее" + ARR;
     }
     bB.addEventListener("click", function(){ if (cur) { cur--; show(); } });
     bN.addEventListener("click", function(){
