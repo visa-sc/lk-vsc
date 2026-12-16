@@ -25,7 +25,7 @@ const nowMsk = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(11, 1
 const day = () => new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
 
 function probe() {
-  const out = execFileSync("ssh", ["-i", "/root/.ssh/asr_stat", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+  const out = execFileSync("ssh", ["-T", "-i", "/root/.ssh/asr_stat", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
     "-o", "ConnectTimeout=20", "-o", "StrictHostKeyChecking=accept-new", HOST], { encoding: "utf8", timeout: 40000 });
   const j = JSON.parse(out.trim());
   if (!(j.diskTotal > 0)) throw new Error("пустой ответ");
