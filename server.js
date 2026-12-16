@@ -142,7 +142,7 @@ app.get("/", (req, res, next) => {
   // Сайты eSIM (esim.voyotravel.ru, voyomobile.ru, voyomobile.com) — витрина в корне,
   // та же страница, что voyotravel.ru/esim. Её запросы и так ходят по /esim/*.
   if (ESIM_SITE_HOSTS.has(h)) {
-    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Cache-Control", "no-cache");   // eSIM: каждый раз сверяется с сервером (ETag), но «назад» и повторный заход мгновенные (16.12.2026)
     return res.sendFile(esimPage(req, "esim.html"));
   }
   next();
@@ -151,14 +151,14 @@ app.get("/", (req, res, next) => {
 // выбранную страну подставляет сама страница по адресу (список — ESIM_LAND_PATHS).
 app.get(ESIM_LAND_PATHS.concat(ESIM_PRICE_PATHS, ESIM_BRAND_PATHS).map((c) => "/" + c), (req, res, next) => {
   if (!ESIM_SITE_HOSTS.has(String(req.hostname || "").toLowerCase())) return next();
-  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.set("Cache-Control", "no-cache");   // eSIM: каждый раз сверяется с сервером (ETag), но «назад» и повторный заход мгновенные (16.12.2026)
   return res.sendFile(esimPage(req, "esim.html"));
 });
 // …и страны из public/esim-lands.json (список меняется без перезапуска)
 app.use((req, res, next) => {
   if ((req.method !== "GET" && req.method !== "HEAD") || !isEsimLand(req.path)) return next();
   if (!ESIM_SITE_HOSTS.has(String(req.hostname || "").toLowerCase())) return next();
-  res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.set("Cache-Control", "no-cache");   // eSIM: каждый раз сверяется с сервером (ETag), но «назад» и повторный заход мгновенные (16.12.2026)
   return res.sendFile(esimPage(req, "esim.html"));
 });
 // «Хау мач?» (/howmuch) — цена с заграничного ценника в рубли по фото.

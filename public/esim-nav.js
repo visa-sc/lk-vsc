@@ -253,7 +253,7 @@
         else location.href = "/esim/help";
       } else if (a === "out") logoutAsk();
       else if (a === "stay") profileSheet();
-      else if (a === "bye") location.href = "/esim/logout";
+      else if (a === "bye") { try { sessionStorage.setItem("vn_out", "1"); } catch (_) {} location.href = "/esim/logout"; }
     });
 
     // Любая ссылка «Выйти» на странице (внизу кабинета) — сначала вопрос «Точно выйти?»
@@ -297,8 +297,43 @@
     // открытия снимаем фокус с полей, если человек не нажимал на них сам.
     var bornAt = Date.now(), pressed = null;
     window.__vnGuard = 1;
-    document.addEventListener("pointerdown", function (e) { pressed = e.target; }, true);
-    document.addEventListener("touchstart", function (e) { pressed = e.target; }, { capture: true, passive: true });
+    // 16.12.2026: blur срабатывал, но клавиатура успевала мигнуть. Надёжнее не дать ей открыться:
+    // первые 2,5 с поля страницы «только чтение» (на iOS клавиатура к ним не выезжает).
+    // Любое касание экрана снимает защиту сразу — человек печатает как обычно.
+    var roTimer = null;
+    function roOff() {
+      clearTimeout(roTimer);
+      var l = document.querySelectorAll("[data-vnro]");
+      for (var i = 0; i < l.length; i++) { l[i].removeAttribute("readonly"); l[i].removeAttribute("data-vnro"); }
+    }
+    function roOn() {
+      if (!window.matchMedia || !window.matchMedia("(max-width:760px)").matches) return;
+      var l = document.querySelectorAll("input,textarea");
+      for (var i = 0; i < l.length; i++) {
+        var t = l[i];
+        if (t.readOnly || t.disabled || sh.contains(t) || /^(checkbox|radio|button|submit|hidden|range|file)$/i.test(t.type || "")) continue;
+        t.setAttribute("readonly", ""); t.setAttribute("data-vnro", "1");
+      }
+      clearTimeout(roTimer); roTimer = setTimeout(roOff, 2500);
+    }
+    roOn();
+    // Переходы по меню быстрее: Chrome и Android заранее подгружают страницы меню,
+    // когда палец или мышь на пункте (Safari это правило просто пропускает). 16.12.2026
+    try {
+      if (HTMLScriptElement.supports && HTMLScriptElement.supports("speculationrules")) {
+        var sr = document.createElement("script"); sr.type = "speculationrules";
+        sr.textContent = JSON.stringify({ prefetch: [{ source: "document", where: { selector_matches: ".vn a[href]" }, eagerness: "moderate" }] });
+        document.head.appendChild(sr);
+      }
+    } catch (_) {}
+    // Страницы с eSIM теперь могут вернуться из памяти по «назад». Если за это время
+    // вышли из кабинета — не показываем старый список, перечитываем страницу.
+    window.addEventListener("pageshow", function (e) {
+      try { if (e.persisted && PAGE === "my" && sessionStorage.getItem("vn_out") === "1") { sessionStorage.removeItem("vn_out"); location.reload(); } } catch (_) {}
+    });
+    document.addEventListener("pointerdown", function (e) { pressed = e.target; roOff(); }, true);
+    document.addEventListener("touchstart", function (e) { pressed = e.target; roOff(); }, { capture: true, passive: true });
+    document.addEventListener("keydown", roOff, true);
     function unfocusIfAuto(t) {
       if (!t || !/^(INPUT|TEXTAREA)$/.test(t.tagName) || sh.contains(t)) return false;
       // человек уже касался страницы (открыл чат, форму) — фокус ставим не мы, не мешаем
@@ -314,7 +349,7 @@
     }, true);
     window.addEventListener("pageshow", function (e) {
       if (!e.persisted) return;
-      bornAt = Date.now(); pressed = null;
+      bornAt = Date.now(); pressed = null; roOn();
       if (unfocusIfAuto(document.activeElement)) window.scrollTo(0, 0);
     });
     if (unfocusIfAuto(document.activeElement)) window.scrollTo(0, 0);

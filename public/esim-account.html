@@ -229,6 +229,8 @@
   .ovl{align-items:center!important;padding:20px!important;}
   .modal{border-radius:28px!important;animation:pop .22s cubic-bezier(.2,.9,.3,1)!important;}
 </style>
+<style id="vn-vt">@view-transition{navigation:auto}::view-transition-old(root),::view-transition-new(root){animation-duration:.16s}.vn{view-transition-name:vn-nav}@media (prefers-reduced-motion:reduce){@view-transition{navigation:none}}</style>
+<script>(function(){function q(e){var v=e&&e.viewTransition;if(!v)return;[v.ready,v.finished,v.updateCallbackDone].forEach(function(p){p&&p.catch&&p.catch(function(){});});}addEventListener("pagereveal",q);addEventListener("pageswap",q);})();</script>
 </head>
 <body>
 <div class="blob"></div>

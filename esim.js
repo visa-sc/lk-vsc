@@ -1789,7 +1789,7 @@ function mount(app, opts) {
   }
 
   app.get("/esim", (req, res) => {
-    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Cache-Control", "no-cache");   // eSIM: каждый раз сверяется с сервером (ETag), но «назад» и повторный заход мгновенные (16.12.2026)
     esimContent.sendPage(req, res, "esim.html");   // canonical — из esim-site/esim-seo.json (Петров), 14.12
   });
 
@@ -1926,7 +1926,7 @@ function mount(app, opts) {
 
   // ═══ «Моя eSIM» — страница клиента: остаток, срок, QR, продление ═══
   app.get("/esim/my", (req, res) => {
-    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Cache-Control", "no-cache");   // eSIM: каждый раз сверяется с сервером (ETag), но «назад» и повторный заход мгновенные (16.12.2026)
     res.sendFile(esimPage(req, "esim-my.html"));
   });
 
@@ -4281,7 +4281,7 @@ function mount(app, opts) {
   const shotKey = (id) => crypto.createHash("sha256").update("shot:" + id + ":" + ADMIN_CODE).digest("hex").slice(0, 16);
   const HELP_DIR = path.join(DIR, "help");
   app.get("/esim/help", (req, res) => {
-    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Cache-Control", "no-cache");   // eSIM: каждый раз сверяется с сервером (ETag), но «назад» и повторный заход мгновенные (16.12.2026)
     res.sendFile(esimPage(req, "esim-help.html"));
   });
   app.post("/esim/api/help", express.json({ limit: "7mb" }), async (req, res) => {
@@ -4417,7 +4417,7 @@ function mount(app, opts) {
   // разбор именно его ошибки, его eSIM с QR и, если пакет не активирован,
   // кнопка возврата. Подбор инструкции — по тексту обращения (22.09.2026).
   app.get("/esim/case/:id", (req, res) => {
-    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Cache-Control", "no-cache");   // eSIM: каждый раз сверяется с сервером (ETag), но «назад» и повторный заход мгновенные (16.12.2026)
     res.sendFile(esimPage(req, "esim-case.html"));
   });
   function caseFix(one) {
@@ -4702,7 +4702,7 @@ function mount(app, opts) {
   });
 
   app.get("/esim/account", (req, res) => {
-    res.set("Cache-Control", "no-store, no-cache, must-revalidate");
+    res.set("Cache-Control", "no-cache");   // eSIM: каждый раз сверяется с сервером (ETag), но «назад» и повторный заход мгновенные (16.12.2026)
     res.sendFile(esimPage(req, "esim-account.html"));
   });
   // Клиент, вошедший в кабинет по телефону, не должен вводить почту второй раз.
