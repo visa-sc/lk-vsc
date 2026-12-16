@@ -540,10 +540,10 @@
         <span class="ti"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="11" fill="#e9f6f0"/><path d="M10 18.4v-1.6a7 7 0 0 1 14 0v1.6" stroke="#2a8f6a" stroke-width="1.8" fill="none" stroke-linecap="round"/><rect x="8.4" y="17.4" width="4" height="6" rx="2" fill="#2a8f6a"/><rect x="21.6" y="17.4" width="4" height="6" rx="2" fill="#2a8f6a"/><path d="M23.6 23.4v.8a2.4 2.4 0 0 1-2.4 2.4H18" stroke="#2a8f6a" stroke-width="1.6" fill="none" stroke-linecap="round"/><circle cx="16.4" cy="26.6" r="1.7" fill="#2a8f6a"/></svg></span>
         <span class="tt">Поддержка на русском</span>
       </div>
-      <div class="tc rate" role="img" aria-label="Рейтинг 5,0 из 5, 1325 оценок">
+      <div class="tc rate" role="img" aria-label="Рейтинг 5,0 из 5, 1374 оценки">
         <span class="stars"><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffb800"><path d="m12 17.3-6.2 3.5 1.6-7-5.4-4.7 7.1-.6L12 2l2.9 6.5 7.1.6-5.4 4.7 1.6 7z"/></svg><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffb800"><path d="m12 17.3-6.2 3.5 1.6-7-5.4-4.7 7.1-.6L12 2l2.9 6.5 7.1.6-5.4 4.7 1.6 7z"/></svg><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffb800"><path d="m12 17.3-6.2 3.5 1.6-7-5.4-4.7 7.1-.6L12 2l2.9 6.5 7.1.6-5.4 4.7 1.6 7z"/></svg><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffb800"><path d="m12 17.3-6.2 3.5 1.6-7-5.4-4.7 7.1-.6L12 2l2.9 6.5 7.1.6-5.4 4.7 1.6 7z"/></svg><svg width="14" height="14" viewBox="0 0 24 24" fill="#ffb800"><path d="m12 17.3-6.2 3.5 1.6-7-5.4-4.7 7.1-.6L12 2l2.9 6.5 7.1.6-5.4 4.7 1.6 7z"/></svg></span>
-        <span class="num">5,0</span>
-        <span class="txt"><b><span id="rateN">1325</span> оценок</b></span>
+        <span class="num" id="rateS">5,0</span>
+        <span class="txt"><b><span id="rateN">1374</span> <span id="rateW">оценки</span></b></span>
       </div>
     </div>
     <div class="searchbox">
@@ -1265,24 +1265,42 @@
     });
   })();
 
-  // Счётчик оценок в синей плашке: цифра набегает от нуля — блок оживает,
-  // но никуда не ведёт (ссылку на карточку компании держим в блоке отзывов).
+  // Счётчик оценок в синей плашке: живая цифра с Яндекс Карт (/esim/api/rating, сервер
+  // обновляет раз в 6 часов). Набегает от нуля; если ответа нет — остаётся цифра из вёрстки.
   (function(){
     var el = document.getElementById("rateN");
     if(!el) return;
-    var total = 1325;
-    try{ if(window.matchMedia("(prefers-reduced-motion: reduce)").matches) return; }catch(e){}
-    var t0 = 0, dur = 1100;
-    el.textContent = "0";
-    function step(t){
-      if(!t0) t0 = t;
-      var k = Math.min(1, (t - t0) / dur);
-      el.textContent = RU(Math.round(total * (1 - Math.pow(1 - k, 3))));
-      if(k < 1) requestAnimationFrame(step);
+    var total = Number(String(el.textContent).replace(/\D/g,"")) || 1374, score = "5,0", ran = false;
+    function word(n){ var a = n % 100, b = n % 10; return (a > 10 && a < 20) ? "оценок" : b === 1 ? "оценка" : (b >= 2 && b <= 4) ? "оценки" : "оценок"; }
+    function fill(){
+      var w = document.getElementById("rateW"); if(w) w.textContent = word(total);
+      var s = document.getElementById("rateS"); if(s) s.textContent = score;
+      var box = el.closest && el.closest(".rate"); if(box) box.setAttribute("aria-label", "Рейтинг " + score + " из 5, " + total + " " + word(total));
     }
-    requestAnimationFrame(step);
-    // подстраховка: во вкладке на фоне кадры не идут — цифра не должна застрять на нуле
-    setTimeout(function(){ if(el.textContent !== RU(total)) el.textContent = RU(total); }, 1600);
+    function run(){
+      if(ran) return; ran = true; fill();
+      try{ if(window.matchMedia("(prefers-reduced-motion: reduce)").matches){ el.textContent = RU(total); return; } }catch(e){}
+      var t0 = 0, dur = 1100;
+      el.textContent = "0";
+      function step(t){
+        if(!t0) t0 = t;
+        var k = Math.min(1, (t - t0) / dur);
+        el.textContent = RU(Math.round(total * (1 - Math.pow(1 - k, 3))));
+        if(k < 1) requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+      // подстраховка: во вкладке на фоне кадры не идут — цифра не должна застрять на нуле
+      setTimeout(function(){ if(el.textContent !== RU(total)) el.textContent = RU(total); }, 1600);
+    }
+    setTimeout(run, 700);   // сеть медленная — анимируем цифру из вёрстки
+    try{
+      fetch("/esim/api/rating").then(function(r){ return r.json(); }).then(function(j){
+        if(!j || !(j.count > 0)) return;
+        total = Math.round(j.count);
+        if(j.score) score = Number(j.score).toFixed(1).replace(".", ",");
+        if(ran){ el.textContent = RU(total); fill(); } else run();
+      }).catch(function(){});
+    }catch(e){}
   })();
 
   // Минимальная цена живьём из каталога: на первом экране видно, от чего считать.

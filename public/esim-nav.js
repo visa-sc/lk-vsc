@@ -89,7 +89,7 @@
     // на телефоне «Мои eSIM», Tg-бот и почта в шапке дублируют нижнее меню и «Профиль» (16.12.2026, Андрей)
     "body.vn-on a.mine.my,body.vn-on a.mine.tgb,body.vn-on .hdr a.tgl,body.vn-on .hdr a.shop.my,body.vn-on #who{display:none!important;}",
     // логотип одного размера на всех страницах (был 16–20 px по-разному, 16.12.2026, Андрей)
-    "body.vn-on .brand img{height:18px!important;width:auto!important;}body.vn-on .brand .wm,body.vn-on .brand .wm2{font-size:19px!important;}}",
+    "body.vn-on .hdr .brand{min-height:0!important;}body.vn-on .brand img{height:18px!important;width:auto!important;}body.vn-on .brand .wm,body.vn-on .brand .wm2{font-size:19px!important;}}",
     // лист снизу для «Помощи» и «Профиля»
     ".vn-ovl{position:fixed;inset:0;z-index:97;background:rgba(18,28,42,.42);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);",
     "opacity:0;pointer-events:none;transition:opacity .24s ease;}",

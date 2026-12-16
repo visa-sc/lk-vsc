@@ -4998,6 +4998,31 @@ function mount(app, opts) {
   });
 
   // Кто я сейчас (для шапки страниц)
+  // Оценки VSC на Яндекс Картах для синей плашки витрины (Андрей 16.12.2026: «чтобы цифра
+  // увеличивалась сама»). Берём из публичного виджета отзывов московского офиса раз в 6 часов;
+  // сбой или странный ответ — оставляем прошлое значение, плашка никогда не пустеет.
+  const YA_ORG = process.env.ESIM_YA_ORG || "237552272856";
+  const RATING_FILE = path.join(DIR, "ya-rating.json");
+  let _rating = readJson(RATING_FILE, null) || { score: 5, count: 1374, ts: 0 };
+  async function refreshRating() {
+    try {
+      const r = await axios.get("https://yandex.ru/maps-reviews-widget/" + YA_ORG + "?comments",
+        { timeout: 15000, responseType: "text", transformResponse: [(d) => d], headers: { "User-Agent": "Mozilla/5.0" } });
+      const html = String(r.data || "").replace(/&nbsp;|\u00a0/g, " ");
+      const c = /(\d[\d ]{0,8})\s*оцен/.exec(html), sc = /mini-badge__stars-count"[^>]*>\s*([0-9][,.][0-9])/.exec(html);
+      const count = c ? Number(c[1].replace(/\D/g, "")) : 0, score = sc ? Number(sc[1].replace(",", ".")) : 0;
+      if (count >= 100 && count >= (_rating.count || 0) * 0.8 && score >= 1 && score <= 5) {
+        _rating = { score, count, ts: Date.now() }; writeJson(RATING_FILE, _rating);
+      } else console.error("esim рейтинг Яндекса: не разобрал ответ (" + count + ", " + score + ")");
+    } catch (e) { console.error("esim рейтинг Яндекса:", e.message); }
+  }
+  setTimeout(refreshRating, 30e3).unref();
+  setInterval(refreshRating, 6 * 3600e3).unref();
+  app.get("/esim/api/rating", (req, res) => {
+    res.set("Cache-Control", "public, max-age=600");
+    res.json({ success: true, score: _rating.score, count: _rating.count });
+  });
+
   app.get("/esim/api/session", (req, res) => {
     const email = readSession(req);
     res.json({ success: true, email, esims: email ? esimsOf(email) : [] });
