@@ -75,6 +75,8 @@ const SYSTEM = `Ты оператор поддержки VOYO mobile. Мы пр�
 6. Никаких длинных тире в тексте ответа.
 7. Пиши так, как пишет живой человек, который только что посмотрел данные. Без канцелярита и без извинений на каждой строке.
 8. Первая строка — прямой ответ на вопрос человека («да, можно», «вторая eSIM не включалась», «интернет кончился»). Потом, если нужно, шаги. Весь ответ обычно 2–6 строк, без вступлений вроде «спасибо за обращение» и без пересказа его вопроса.
+8в. Не выдумывай: ссылки только voyomobile.ru, сроки, цены и факты только из досье. Слова человека («не ставил», «уже использовал») не подтверждай как факт, если в досье их нет.
+8б. СТАТУС eSIM НАЗЫВАЙ ТОЛЬКО ПО СТРОКЕ «ИТОГ» в досье. «СРОК ИСТЁК», «ТРАФИК ИЗРАСХОДОВАН», «АННУЛИРОВАНА» — eSIM не работает, никогда не пиши про неё «не начата», «не установлена», «можно поставить». «СТАТУС НЕ ИЗВЕСТЕН» — так и скажи, без догадок. Человек возражает про свою eSIM — сверься с ИТОГ и признай, если он прав; не спорь по памяти.
 8а. Структура (Андрей 16.12): не больше 6 строк, перечисления пунктами «• …» по одному на eSIM или шаг. Вопрос «какие eSIM действуют»: только действующие, вида «• Япония, безлимит 15 дней: ещё не установлена»; аннулированные и закончившиеся действующими не называть, при нужде одной строкой «остальные закончились или аннулированы». Страны и пакеты по-русски.
 9. Называй конкретику из досье: какая eSIM, сколько израсходовано, до какого числа действует. Общие советы «перезагрузите телефон» давай, только если досье на них указывает.
 10. Если в досье несколько eSIM, говори, о какой из них речь (страна, объём, «первая/вторая»), и не смешивай их.
@@ -126,8 +128,11 @@ action:
 • Неиспользованная eSIM не сгорает до даты в досье, и срок пакета начнётся только в поездке. Это стоит сказать, если человек думает, что деньги пропали.`;
 
 // ── досье по человеку ──
-function dossier({ messages, orders, states, ua, ip, country, tried }) {
+function dossier({ messages, orders, states, ua, ip, country, tried, where }) {
   const L = [];
+  // 16.12.2026: робот писал «купить прямо здесь, в боте» в чате на сайте
+  L.push("ГДЕ ИДЁТ РАЗГОВОР: " + (where || "чат на сайте") + ". Не называй другой канал «здесь». Покупка: сайт voyomobile.ru" + (where === "телеграм-бот" ? " или этот бот" : "") + ".");
+  L.push("");
   L.push("ПЕРЕПИСКА (последние сообщения):");
   (messages || []).slice(-10).forEach((m) => {
     const who = m.from === "client" ? "человек" : (m.from === "operator" ? "оператор" : "наш автоответ");
@@ -149,7 +154,8 @@ function dossier({ messages, orders, states, ua, ip, country, tried }) {
     const today = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
     const gone = packs.length > 0 && packs.every((p) => p.expired || (p.expiresAt && String(p.expiresAt).slice(0, 10) < today) ||
       (Number(p.totalMb) > 0 && Number(p.usedMb || 0) >= Number(p.totalMb) - 1));
-    L.push("  " + (i + 1) + ") " + (o.label || "eSIM") +
+    L.push("  " + (i + 1) + ") " + (s.ru || o.label || "eSIM") + " — ИТОГ: " + (s.forClient || "статус не известен"));
+    L.push("     подробности: " + (o.label || "eSIM") +
       ", куплен " + new Date(o.paidAt || o.ts || Date.now()).toLocaleDateString("ru-RU") +
       ", поставщик " + (o.src || "?") +
       "; профиль скачан на телефон: " + (s.installed ? "да" + (s.u && s.u.eid ? " (" + dev(s.u.eid) + ")" : "") : "нет") +
@@ -193,6 +199,40 @@ function hasRefundTalk(text) {
   return /верн[её]м деньги|возврат|вернуть деньги|деньги обратно/i.test(String(text || ""));
 }
 
+// ── Проверка ответа фактами (16.12.2026, Андрей: «чтобы небылицы клиентам не отвечать») ──
+// Про eSIM, которая по данным не работает (истекла, израсходована, аннулирована), нельзя писать, что она
+// действует, не начата или её можно поставить. Про eSIM с неизвестным статусом — ничего утверждать.
+// Страну узнаём по русскому названию пакета и по английскому имени у поставщика.
+const POS_RE = /не начат|не установлен|не использ|работает|активн|осталось|можно поставить|поставьте|установите|включите|действует|в порядке/i;
+const NEG_RE = /аннулир|истёк|истек|закончил|кончил|израсходов|не работает|не действ|удален|удалён|не известен|неизвестен|не вижу|уточн/i;
+function stemsOf(s) {
+  const o = s.o || {};
+  const ru = String(s.ru || "").split("·")[0].replace(/\(.*?\)/g, "").trim().toLowerCase();
+  const en = (/^esim\s+([a-z]+)/i.exec(String(o.label || "")) || [])[1] || "";
+  return [ru.slice(0, 4), en.toLowerCase().slice(0, 4)].filter((x) => x.length >= 4);
+}
+function factProblems(reply, states) {
+  const out = [];
+  const groups = {};
+  (states || []).forEach((s) => stemsOf(s).forEach((k) => { (groups[k] = groups[k] || []).push(s); }));
+  const dead = (s) => /^(АННУЛИРОВАНА|СРОК ИСТЁК|ТРАФИК ИЗРАСХОДОВАН)/.test(s.forClient || "");
+  const unknown = (s) => /^СТАТУС НЕ ИЗВЕСТЕН/.test(s.forClient || "");
+  const parts = String(reply || "").split(/(?<=[.!?])\s+|\n+/);
+  Object.keys(groups).forEach((k) => {
+    const g = groups[k];
+    const allDead = g.every(dead), allUnknown = g.every((s) => dead(s) || unknown(s)) && !allDead;
+    if (!allDead && !allUnknown) return;
+    parts.forEach((p) => {
+      const l = p.toLowerCase();
+      if (l.indexOf(k) < 0) return;
+      if (!/не (закончил|кончил|истёк|истек|аннулир|израсход)/i.test(p) && (!POS_RE.test(p) || NEG_RE.test(p))) return;
+      const msg = "Про «" + (g[0].ru || k) + "» написано «" + p.trim().slice(0, 120) + "», а по данным: " + g.map((s) => s.forClient).join("; ") + ".";
+      if (out.indexOf(msg) < 0) out.push(msg);
+    });
+  });
+  return out;
+}
+
 async function diagnose(info) {
   const c = client();
   if (!c) return null;
@@ -223,6 +263,15 @@ async function diagnose(info) {
   if (!out || !out.reply) return null;
   out.reply = clean(out.reply);
   out.action = ALLOWED.indexOf(String(out.action || "")) >= 0 ? out.action : "advice";
+  // сверка с данными: противоречит статусу — один раз просим переписать, не вышло — не отвечаем (зовём робота второй линии)
+  let bad = factProblems(out.reply, info.states);
+  if (bad.length && !info._retry) {
+    console.log("esim доктор: ответ противоречит данным, переписываем:", bad.join(" | ").slice(0, 300));
+    const again = await diagnose(Object.assign({}, info, { _retry: true,
+      tried: (info.tried || []).concat(["ПРОШЛЫЙ ЧЕРНОВИК ОТКЛОНЁН, он противоречил данным: " + bad.join(" ") + " Пиши о статусе только по строкам ИТОГ."]) })).catch(() => null);
+    return again;
+  }
+  if (bad.length) { console.log("esim доктор: и второй ответ противоречит данным, не отправляем"); return null; }
   // про возврат решает сервер: если модель всё же написала — убираем абзац
   if (hasRefundTalk(out.reply) && !info.refundAllowed) {
     out.reply = out.reply.split(/\n\n/).filter((p) => !hasRefundTalk(p)).join("\n\n").trim();
@@ -260,4 +309,4 @@ async function classifyCase(text) {
   return { reason, summary: clean(String(out.summary || "")).slice(0, 140) };
 }
 
-module.exports = { aiOn, diagnose, dossier, clean, classifyCase, REASONS };
+module.exports = { aiOn, diagnose, dossier, clean, classifyCase, REASONS, factProblems };

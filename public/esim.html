@@ -1481,7 +1481,7 @@
     else if(PAY && REF) recalc();
     if(PAY){
       document.getElementById("mPhoneLb").textContent = "Email — пришлём чек и доступ к вашей eSIM";
-      document.getElementById("mNote").textContent = "Оплата картой в рублях через Т-Банк. QR-код придёт сразу после оплаты. Не заработает по нашей вине: вернём деньги.";
+      document.getElementById("mNote").textContent = "Оплата картой в рублях через Т-Банк. Сразу после оплаты придёт QR-код.";
     }
     // корзина (esim-cart.js): выбранный пакет запоминаем, покажем, только если уйдёт без оплаты и вернётся
     try{ if(window.voyoCart && !EMBED){
@@ -1746,7 +1746,7 @@
   window.addEventListener("pageshow", function(e){
     if(!e.persisted) return;
     try{
-      if(mBuy.disabled && /Открываем оплату|Связь медленная|Отправляем/.test(mBuy.textContent)){
+      if(mP && mBuy.disabled && /Открываем оплату|Связь медленная|Отправляем/.test(mBuy.textContent)){
         mBuy.disabled = false;
         mBuy.textContent = PAY ? ("Оплатить " + RU(mP.priceRub) + " ₽") : "Оставить заявку";
         if(PAY) recalc();

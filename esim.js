@@ -3159,7 +3159,8 @@ function mount(app, opts) {
     // только если робот выключен, упёрся в суточный лимит, сломался или сам решил, что случай критический.
     // Если в чате в последние 2 часа отвечал живой сотрудник — не встреваем, разговор ведёт он.
     const human = (chat.messages || []).some((m) => m.from === "operator" && m.by !== AGENT_NAME && Date.now() - m.ts < 2 * 3600e3);
-    if ((!isTestChat(chat) || agentTestOn()) && !human && agentLive()) {
+    const ownerChat = [chat.contact, chat.owner].some((v) => v && OWNER_EMAIL && normEmail(v) === OWNER_EMAIL);   // 16.12.2026
+    if ((!isTestChat(chat) || agentTestOn() || ownerChat) && !human && agentLive()) {
       const c0 = support.findChat(chat.id) || chat;
       // «смотрю» — один раз на заход: робот второй линии в этом чате ещё не отвечал в последние 6 часов
       if (!(c0.agentAt && Date.now() - c0.agentAt < 6 * 3600e3)) support.botMessage(c0.id, AGENT_HOLD_TEXT, "escAt");
@@ -3210,7 +3211,7 @@ function mount(app, opts) {
       mine = await ordersByContact(chat.contact, chat.page, chat.vid);
       st = mine.length ? await orderStates(mine) : [];
     } catch (_) {}
-    const seen = await doctor.diagnose({
+    const seen = await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
       messages: chat.messages, orders: mine, states: st,
       ua: chat.ua, ip: chat.ip, tried: [why], refundAllowed: false,
     }).catch((e) => { console.error("esim доктор:", e.message); return null; });
@@ -3229,21 +3230,51 @@ function mount(app, opts) {
   // Шаг 2 — бесплатная замена пакетом другого поставщика.
   // Шаг 3 — возврат денег. Письмо оператору уходит, только если всё это не подошло.
   const GBs = (mb) => (Math.round(mb / 102.4) / 10).toString().replace(".", ",");
+  // Состояние eSIM клиента для первой линии, робота и панели поддержки.
+  // 16.12.2026 (Андрей: «по моим симкам хуйню отвечает»): статус берём ТОТ ЖЕ, что видит клиент в кабинете —
+  // журнал сроков (esim-expiry.json: истекла, израсходована, аннулирована) плюс живой ответ поставщика.
+  // Раньше смотрели только поставщика: по закончившейся eSIM он ничего не отдаёт, и выходило «ещё не установлена».
+  // forClient — единственное, по чему можно говорить клиенту о статусе.
+  function stateForClient(x) {
+    const d = (iso) => { try { const t = new Date(iso); return String(t.getDate()).padStart(2, "0") + "." + String(t.getMonth() + 1).padStart(2, "0"); } catch (_) { return ""; } };
+    const gb = (mb) => (mb < 1000 ? Math.round(Math.max(0, mb)) + " МБ" : String(Math.round(mb / 102.4) / 10).replace(".", ",") + " ГБ");
+    if (x.annulled) return "АННУЛИРОВАНА, не работает";
+    if (x.expired) return "СРОК ИСТЁК, не работает" + (x.ends ? " (действовала до " + d(x.ends) + ")" : "");
+    if (x.usedUp) return "ТРАФИК ИЗРАСХОДОВАН, не работает";
+    if (!x.known) return "СТАТУС НЕ ИЗВЕСТЕН: поставщик сейчас не отдаёт данные. Не утверждай, работает она или нет";
+    if (x.deleted) return "удалена с телефона, пакет не израсходован";
+    if (x.active) return "РАБОТАЕТ, осталось " + gb(x.left) + " из " + gb(x.total) + (x.ends ? ", до " + d(x.ends) : "");
+    if (x.installed) return "установлена на телефон, пакет ещё не начат (срок пойдёт с первого подключения в стране)";
+    return "ещё не установлена, QR не использован";
+  }
   async function orderStates(mine) {
     const out = [];
-    // 16.12.2026: аннулированные к поставщику не спрашиваем (там профиль ещё «скачан») и в лимит 6 не считаем
-    for (const o of mine.filter((x) => x.annulledAt)) out.push({ o, u: null, annulled: true, installed: false, active: false, total: 0, left: 0, expired: false });
-    for (const o of mine.filter((x) => !x.annulledAt).slice(0, 6)) {
+    const exp = readJson(EXPIRY_FILE, {});
+    let cat = null; try { cat = catalogNow(); } catch (_) {}
+    const ruOf = (o) => { try { return planRu(((cat && cat.products) || []).find((p) => p.id === o.productId), o.label).text; } catch (_) { return o.label; } };
+    const fin = (st) => { st.ru = ruOf(st.o); st.forClient = stateForClient(st); return st; };
+    const list = mine.slice().sort((a, b) => (b.paidAt || b.ts || 0) - (a.paidAt || a.ts || 0));
+    // аннулированные и уже закончившиеся по журналу — к поставщику не спрашиваем (у аннулированной профиль ещё «скачан»)
+    let asked = 0;
+    for (const o of list) {
+      const id = o.mmOrderId, e = exp[id] || {};
+      if (o.annulledAt || e.cancelled) { out.push(fin({ o, u: null, annulled: true, known: true, installed: false, active: false, total: 0, left: 0, expired: false })); continue; }
+      if (expiredOf(id, exp) || e.usedUp) { out.push(fin({ o, u: null, known: true, installed: false, active: false, total: 0, left: 0, expired: expiredOf(id, exp), usedUp: !!e.usedUp, ends: e.ends || null })); continue; }
+      if (asked >= 8) continue;
+      asked++;
       let u = null;
-      try { u = await providerFor(o.mmOrderId).getUsage(o.mmOrderId); } catch (_) {}
+      try { u = await providerFor(id).getUsage(id); } catch (_) {}
       const packs = (u && u.packages) || [];
-      out.push({ o, u,
+      const total = packs.reduce((a, x) => a + (x.totalMb || 0), 0), left = packs.reduce((a, x) => a + (x.remainingMb || 0), 0);
+      const ends = packs.map((x) => x.expiresAt && x.activatedAt ? x.expiresAt : null).filter(Boolean).sort().slice(-1)[0] || e.ends || null;
+      out.push(fin({ o, u, known: !!(u && (packs.length || u.installed || u.deleted)),
         installed: !!(u && u.installed),
         active: packs.some((x) => x.activatedAt),
-        total: packs.reduce((a, x) => a + (x.totalMb || 0), 0),
-        left: packs.reduce((a, x) => a + (x.remainingMb || 0), 0),
-        expired: !!(u && u.expired),
-      });
+        total, left, ends,
+        expired: !!(u && u.expired) || !!(ends && new Date(ends).getTime() <= Date.now()),
+        usedUp: !!(u && u.usedUp) || (total > 0 && left <= 0 && !(u && u.daily)),
+        deleted: !!(u && u.deleted),
+      }));
     }
     return out;
   }
@@ -3349,7 +3380,7 @@ function mount(app, opts) {
       if (chat.autoDiag) tried.push("первый автоматический разбор человеку уже отправляли");
       if (chat.autoFix1) tried.push("подсказку про две включённые линии уже давали");
       if (!AUTO_REPLACE) tried.push("новую eSIM взамен мы НЕ выдаём: не обещай замену и другую eSIM, решай настройкой телефона (роуминг данных, ручной выбор сети, APN, перезагрузка), а если не помогло — передай оператору (action escalate)");
-      const seen = await doctor.diagnose({
+      const seen = await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
         messages: chat.messages, orders: mine, states: st,
         ua: chat.ua, ip: chat.ip, tried, refundAllowed: false,
       }).catch((e) => { console.error("esim доктор:", e.message); return null; });
@@ -3377,7 +3408,7 @@ function mount(app, opts) {
     // Деньги решает человек: отвечает модель по сути, а если ей нечем помочь,
     // зовём оператора. Пообещать возврат может только он.
     if (step >= 2) {
-      const seen = doctor.aiOn() ? await doctor.diagnose({
+      const seen = doctor.aiOn() ? await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
         messages: chat.messages, orders: mine, states: st, ua: chat.ua, ip: chat.ip,
         tried: ["замену другим оператором уже выдали, QR в чате выше"], refundAllowed: false,
       }).catch(() => null) : null;
@@ -3518,7 +3549,7 @@ function mount(app, opts) {
     const mine = await ordersByContact(chat.contact, chat.page, chat.vid).catch(() => []);
     const st = mine.length ? await orderStates(mine).catch(() => []) : [];
     const balanceStage = plan.stage === "balance";
-    const seen = await doctor.diagnose({
+    const seen = await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
       messages: chat.messages, orders: mine, states: st, ua: chat.ua, ip: chat.ip, refundAllowed: true,
       tried: [balanceStage
         ? "ПЛАН ОПЕРАТОРА. Мы вернули человеку " + plan.refundRub + " ₽ на баланс VOYO mobile за неиспользованную eSIM и предложили, если удобнее, вернуть на карту. " +
@@ -3576,7 +3607,7 @@ function mount(app, opts) {
     if (plan.kind !== "companion") return false;
     const mine = await ordersByContact(chat.contact, chat.page, chat.vid).catch(() => []);
     const st = mine.length ? await orderStates(mine).catch(() => []) : [];
-    const seen = await doctor.diagnose({
+    const seen = await doctor.diagnose({ where: chat && chat.tgChatId ? "телеграм-бот" : "чат на сайте",
       messages: chat.messages, orders: mine, states: st, ua: chat.ua, ip: chat.ip, refundAllowed: false,
       tried: ["ПЛАН ОПЕРАТОРА ПО ЭТОМУ ЧЕЛОВЕКУ. Он купил две eSIM, вторая была для его спутника. Мы ответили, что вторая, " +
         "похоже, уже стоит на другом устройстве, и попросили проверить телефон спутника. Как поступить с его ответом: " +
@@ -6927,10 +6958,9 @@ function mount(app, opts) {
     // 16.12.2026 (Андрей): аннулированную робот назвал «скачана, не начата» — у поставщика профиль ещё виден.
     // Итог для клиента теперь в одном поле forClient, аннулированная никогда не «активна».
     return st.map((x) => {
-      const ann = !!x.o.annulledAt;
-      const forClient = ann ? "АННУЛИРОВАНА, не работает" : x.expired ? "срок истёк" : (x.total > 0 && x.left <= 0) ? "трафик закончился" :
-        (x.u && x.u.deleted) ? "удалена с телефона" : x.active ? "работает" : x.installed ? "установлена, пакет ещё не начат" : "ещё не установлена";
-      return { order: x.o.id, label: x.o.label, forClient, annulled: ann, installed: ann ? false : x.installed, active: ann ? false : x.active, expired: x.expired,
+      const ann = !!x.annulled;
+      const forClient = x.forClient || stateForClient(x);
+      return { order: x.o.id, label: x.ru || x.o.label, forClient, annulled: ann, installed: ann ? false : x.installed, active: ann ? false : x.active, expired: x.expired, usedUp: !!x.usedUp,
         totalGb: Math.round(x.total / 102.4) / 10, leftGb: Math.round(x.left / 102.4) / 10,
         deleted: !!(x.u && x.u.deleted), profile: (x.u && (x.u.profileStatus || x.u.status)) || null };
     });
@@ -7012,11 +7042,24 @@ function mount(app, opts) {
       staffNotes: c.staffNotes || [], orders: mine.slice(0, 10).map(supOrder), states, dossier,
       note: mine.length ? null : "Покупок по контакту не нашли. Попросите почту или телефон, на которые оформляли eSIM, или ссылку со страницы «Мои eSIM»." });
   });
-  app.post("/esim/api/sup/reply", express.json({ limit: "32kb" }), (req, res) => {
+  // Сверка ответа с состоянием eSIM клиента перед отправкой (16.12.2026). Возвращает список противоречий.
+  async function factGuard(contact, page, vid, text) {
+    try {
+      const mine = await ordersByContact(contact, page, vid).catch(() => []);
+      if (!mine.length) return [];
+      return doctor.factProblems(text, await orderStates(mine));
+    } catch (_) { return []; }
+  }
+  app.post("/esim/api/sup/reply", express.json({ limit: "32kb" }), async (req, res) => {
     const who = supGate(req, res); if (!who) return;
     const b = req.body || {};
     const text = doctor.clean(String(b.text || "")).slice(0, 4000);
     if (!text) return res.status(400).json({ success: false, message: "пустой ответ" });
+    if (who === "agent") {
+      const c0 = support.findChat(String(b.id || ""));
+      const bad = c0 ? await factGuard(c0.contact, c0.page, c0.vid, text) : [];
+      if (bad.length) return res.json({ success: false, message: "ОТКАЗ, ответ не отправлен: он противоречит данным. " + bad.join(" ") + " Перепиши строго по полю forClient (find или history)." });
+    }
     const chat = support.operatorMessage(String(b.id || ""), text, SUP_NAME[who] || who);
     if (!chat) return res.status(404).json({ success: false, message: "чат не найден" });
     res.json({ success: true, sentTo: chat.tgChatId ? "телеграм" : "чат на сайте", text });
