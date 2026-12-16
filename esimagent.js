@@ -178,7 +178,12 @@ async function runTool(job, name, input) {
       if (!text) return "пустой текст";
       act("ответ", { text: text.slice(0, 600) });
       if (dry) return "(проверочный режим) ответ не отправлен";
-      if (job.type === "chat") return short(await sup("POST", "/esim/api/sup/reply", { id: job.id, text }));
+      if (job.type === "chat") {
+        const r = await sup("POST", "/esim/api/sup/reply", { id: job.id, text });
+        // оценка 1–3 из письма «Интернет работает?»: человек мог закрыть страницу, ответ дублируем письмом (16.12.2026)
+        if (/«Интернет работает\?»/.test(job.why || "")) { const m = await sup("POST", "/esim/api/sup/mail", { id: job.id, text }).catch(() => null); return short({ chat: r && r.success, mail: m && m.success }); }
+        return short(r);
+      }
       const n = await sup("POST", "/esim/api/sup/case-note", { id: job.id, text });
       const m = await sup("POST", "/esim/api/sup/mail", { id: job.id, text });
       return short({ page: n.success, mail: m.success ? "на " + m.to : (m.message || "почты нет") });

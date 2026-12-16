@@ -1103,6 +1103,71 @@
 </script>
 <script src="/esim-a2hs.js"></script>
 <script src="/esim-support.js" defer></script>
+<!-- пошаговая установка, 16.12.2026 -->
+<script>
+(function(){
+  if (new URLSearchParams(location.search).get("embed") === "1") return;
+  try { if (window.top !== window.self) return; } catch (e) { return; }
+  var KEY = "voyo_wz_all";
+  var css = document.createElement("style");
+  css.textContent = ".steps.wz .st2.wz-off,.steps.wz #manIos.wz-off{display:none!important;}" +
+    ".steps.wz .st2{font-size:14.5px;margin-bottom:4px;min-height:44px;}" +
+    ".wz-top{display:flex;align-items:center;justify-content:space-between;margin:-2px 0 10px;}" +
+    ".wz-dots{display:flex;gap:5px;}.wz-dots i{width:7px;height:7px;border-radius:50%;background:#cfe0ee;transition:background .2s,width .2s;}" +
+    ".wz-dots i.on{background:var(--accent,#0a84c6);width:18px;border-radius:4px;}" +
+    ".wz-cnt{font-size:12px;font-weight:600;color:#8d94a3;}" +
+    ".wz-nav{display:flex;gap:8px;margin-top:10px;}" +
+    ".wz-nav button{flex:1;font:inherit;font-size:14px;font-weight:700;border-radius:12px;padding:11px 10px;cursor:pointer;border:0;}" +
+    ".wz-nav .wz-b{background:#fff;color:#3a4356;border:1px solid #dfe7f0;flex:0 0 34%;}" +
+    ".wz-nav .wz-n{background:linear-gradient(135deg,#2aa6e0,#0a84c6);color:#fff;}" +
+    ".wz-all{display:block;margin:10px auto 0;background:none;border:0;font:inherit;font-size:13px;font-weight:600;color:var(--accent,#0a84c6);cursor:pointer;padding:4px;}" +
+    ".steps.wz .st2 .n{transition:transform .2s;}";
+  document.head.appendChild(css);
+  function init(){
+    var box = document.querySelector(".steps");
+    if (!box || box.getAttribute("data-wz")) return;
+    var items = Array.prototype.slice.call(box.querySelectorAll(":scope > .st2"));
+    if (items.length < 2) return;
+    box.setAttribute("data-wz", "1");
+    var man = box.querySelector("#manIos"), cur = 0;
+    var top = document.createElement("div"); top.className = "wz-top";
+    top.innerHTML = '<div class="wz-dots">' + items.map(function(){ return "<i></i>"; }).join("") + '</div><span class="wz-cnt"></span>';
+    var nav = document.createElement("div"); nav.className = "wz-nav";
+    nav.innerHTML = '<button type="button" class="wz-b">Назад</button><button type="button" class="wz-n">Дальше</button>';
+    var all = document.createElement("button"); all.type = "button"; all.className = "wz-all";
+    var sth = box.querySelector(".sth");
+    if (sth && sth.nextSibling) box.insertBefore(top, sth.nextSibling); else box.insertBefore(top, box.firstChild);
+    box.appendChild(nav); box.appendChild(all);
+    var bB = nav.querySelector(".wz-b"), bN = nav.querySelector(".wz-n");
+    function show(){
+      var on = box.classList.contains("wz");
+      top.style.display = nav.style.display = on ? "" : "none";
+      all.textContent = on ? "Показать всё сразу" : "По шагам";
+      items.forEach(function(el, i){ el.classList.toggle("wz-off", on && i !== cur); });
+      if (man) man.classList.toggle("wz-off", on && cur !== 1);
+      Array.prototype.forEach.call(top.querySelectorAll("i"), function(d, i){ d.classList.toggle("on", i === cur); });
+      top.querySelector(".wz-cnt").textContent = "Шаг " + (cur + 1) + " из " + items.length;
+      bB.style.visibility = cur ? "visible" : "hidden";
+      bN.textContent = cur === items.length - 1 ? "Готово" : "Дальше";
+    }
+    bB.addEventListener("click", function(){ if (cur) { cur--; show(); } });
+    bN.addEventListener("click", function(){
+      if (cur < items.length - 1) { cur++; show(); }
+      else { box.classList.remove("wz"); try { localStorage.setItem(KEY, "1"); } catch (e) {} show(); }
+    });
+    all.addEventListener("click", function(){
+      var on = !box.classList.contains("wz");
+      box.classList.toggle("wz", on); if (on) cur = 0;
+      try { if (on) localStorage.removeItem(KEY); else localStorage.setItem(KEY, "1"); } catch (e) {}
+      show();
+    });
+    var wantAll = false; try { wantAll = localStorage.getItem(KEY) === "1"; } catch (e) {}
+    box.classList.toggle("wz", !wantAll);
+    show();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
+})();
+</script>
 <script src="/esim-nav.js" data-page="my" defer></script>
 </body>
 </html>

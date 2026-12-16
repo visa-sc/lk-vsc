@@ -68,6 +68,7 @@ const ORDERS_FILE = path.join(DIR, "orders.json");
 const CUSTOMERS_FILE = path.join(DIR, "customers.json"); // баланс и реф-коды клиентов
 const PROMOS_FILE = path.join(DIR, "promos.json");       // промокоды
 const NOTIFY_FILE = path.join(DIR, "notify.json");       // какие напоминания уже отправлены
+const WORKS_FILE = path.join(DIR, "works-rates.json");   // ответы на письмо «Интернет работает? 1–5» (16.12.2026)
 const LKBIND_FILE = path.join(DIR, "lkbind.json");       // телефон в ЛК → почты, на которые куплены eSIM
 const TGWELCOME_FILE = path.join(DIR, "tgwelcome.json"); // каким чатам уже дарили приветственные баллы
 
@@ -2879,6 +2880,7 @@ function mount(app, opts) {
       ["Письмо с QR, одна eSIM", readyLetter(order, [{ myUrl: url }], c.refCode)],
       ["Письмо с QR, три eSIM (Android)", readyLetter(Object.assign({}, order, { os: "android" }), [url, url, url].map((u) => ({ myUrl: u })), c.refCode)],
       ["eSIM в сети, а интернета нет", noNetLetter(item, item.label)],
+      ["Интернет работает? 1–5 (через 2–3 дня)", worksLetter(Object.assign({ esimId: "preview" }, item), item.label)],
       ["Интернет почти закончился (можно докупить)", notifyLetter({ kind: "lowData", item, left: "300 МБ", total: "3 ГБ", canTopup: true })],
       ["Интернет почти закончился (без продления)", notifyLetter({ kind: "lowData", item, left: "300 МБ", total: "3 ГБ", canTopup: false })],
       ["Пакет заканчивается через 2 дня", notifyLetter({ kind: "expiry", item, days: 2, canTopup: true })],
@@ -4198,6 +4200,59 @@ function mount(app, opts) {
     res.sendFile(path.join(CHATFILE_DIR, name), { dotfiles: "allow" }, (err) => { if (err && !res.headersSent) res.status(404).end(); });
   });
 
+  // ── Ответ на письмо «Интернет работает? 1–5» (16.12.2026) ──
+  app.get("/esim/rate", (req, res) => {
+    const o = String(req.query.o || "").slice(0, 60), t = String(req.query.t || ""), v = Math.max(1, Math.min(5, parseInt(req.query.v, 10) || 0));
+    if (!o || !checkSig("rate:" + o, t) || !v) return res.status(404).send("Ссылка устарела.");
+    res.set("Cache-Control", "no-store");
+    res.set("Content-Type", "text/html; charset=utf-8");
+    const good = v >= 4;
+    res.send('<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">' +
+      '<meta name="robots" content="noindex"><title>Спасибо — VOYO mobile</title><script src="/esim-brand.js"></script>' +
+      '<style>body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:#f3f6fa;color:#14181f;}' +
+      '.w{max-width:440px;margin:0 auto;padding:40px 20px;}.c{background:#fff;border-radius:22px;padding:26px 22px;box-shadow:0 1px 2px rgba(16,24,40,.04),0 18px 40px -22px rgba(16,32,64,.3);}' +
+      'h1{font-size:24px;letter-spacing:-.02em;margin:0 0 8px;}p{font-size:15.5px;line-height:1.55;color:#3a4356;margin:0 0 16px;}.s{font-size:30px;letter-spacing:4px;margin:0 0 12px;}' +
+      'a.b{display:block;text-align:center;text-decoration:none;font-weight:700;border-radius:14px;padding:14px;background:linear-gradient(135deg,#2aa6e0,#0a84c6);color:#fff;margin-top:8px;}' +
+      'a.l{display:block;text-align:center;color:#0a84c6;text-decoration:none;font-weight:600;margin-top:14px;}.m{font-size:13px;color:#8d94a3;text-align:center;margin-top:20px;}</style></head><body><div class="w"><div class="c">' +
+      '<div class="s">' + "★★★★★".slice(0, v) + '<span style="color:#d6dbe4">' + "★★★★★".slice(v) + "</span></div>" +
+      (good ? "<h1>Спасибо!</h1><p>Рады, что интернет работает. Хорошей поездки!</p><a class=\"b\" href=\"/esim\">Ещё eSIM для следующей поездки</a>"
+            : "<h1>Жаль, что так вышло</h1><p>Уже смотрим вашу eSIM. Ответим в чате ниже и на почту. Можно сразу написать, что не так.</p>" +
+              "<a class=\"b\" href=\"#\" data-vsup=\"chat\">Открыть чат поддержки</a>") +
+      '<a class="l" href="/esim/account">Мои eSIM</a></div><div class="m" id="st"></div></div>' +
+      '<script src="/esim-support.js" defer></script><script>(function(){var q=new URLSearchParams(location.search);' +
+      'fetch("/esim/api/rate",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",body:JSON.stringify({o:q.get("o"),t:q.get("t"),v:+q.get("v")})})' +
+      '.then(function(r){return r.json();}).then(function(j){if(j&&j.cid){try{localStorage.setItem("voyo_chat_id",j.cid);localStorage.removeItem("voyo_chat_cache");}catch(e){}' +
+      'var go=function(){if(window.voyoSupport)voyoSupport.chat();else setTimeout(go,200);};setTimeout(go,600);}}).catch(function(){});})();</script></body></html>');
+  });
+  const _rateHits = new Map();
+  app.post("/esim/api/rate", express.json({ limit: "2kb" }), (req, res) => {
+    try {
+      const b = req.body || {};
+      const o = String(b.o || "").slice(0, 60), v = Math.max(1, Math.min(5, parseInt(b.v, 10) || 0));
+      if (!o || !checkSig("rate:" + o, b.t) || !v) return res.status(404).json({ success: false });
+      const all = readJson(WORKS_FILE, []);
+      const prev = all.find((x) => x.esimId === o);
+      const ord = readJson(ORDERS_FILE, []).find((x) => x.mmOrderId === o) || {};
+      if (prev && Date.now() - prev.ts > 864e5) return res.json({ success: true, cid: prev.cid || null });   // через сутки не переписываем
+      const rec = prev || { esimId: o, email: ord.email || null, label: ord.label || null, brand: ord.brand || null };
+      const was = rec.v;
+      rec.v = v; rec.ts = Date.now();
+      if (v <= 3 && !(was && was <= 3) && !rec.cid) {
+        // плохо — сразу роботу поддержки: чат на почту покупки, клиент видит его на странице оценки
+        const chat = support.clientMessage({ id: support.newChatId(), text: "Оценка " + v + " из 5 в письме «Интернет работает?». eSIM: " + (ord.label || o) + " (" + o + ").",
+          page: "/esim/rate", contact: ord.email || undefined, owner: ord.email || undefined,
+          ua: req.headers["user-agent"], ip: String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() });
+        if (chat) {
+          rec.cid = chat.id;
+          callOperator(chat, "клиент поставил " + v + " из 5 в письме «Интернет работает?» по eSIM " + o + ": выясни по данным, что не так, ответь в чат и продублируй письмом");
+        }
+      }
+      if (!prev) all.push(rec);
+      writeJson(WORKS_FILE, all.slice(-5000));
+      res.json({ success: true, cid: rec.v <= 3 ? rec.cid || null : null });
+    } catch (e) { res.status(500).json({ success: false }); }
+  });
+
   app.get("/esim/api/chat/poll", (req, res) => {
     if (Date.now() - _lastPeek > 120000) { _lastPeek = Date.now(); support.pollMailbox().catch(() => {}); }
     let chat = support.findChat(String(req.query.cid || ""));
@@ -5236,6 +5291,25 @@ function mount(app, opts) {
     "Там же, в пункте «Сотовые данные», выберите линию eSIM.",
     "Включите режим полёта на 15 секунд и выключите.",
   ];
+  // №13 бэклога (16.12.2026): через 2–3 дня после подключения — «Интернет работает? 1–5».
+  // Ссылка открывает страницу, оценку записывает скрипт на ней: почтовые сканеры ссылок оценку не ставят.
+  function worksLetter(item, label) {
+    const base = (/^https?:\/\/[^/]+/.exec(item.myUrl || "") || [BASE_URL])[0];
+    const link = (v) => base + "/esim/rate?o=" + encodeURIComponent(item.esimId) + "&t=" + signOrder("rate:" + item.esimId) + "&v=" + v;
+    const btn = (v) => '<a href="' + link(v) + '" style="display:inline-block;width:44px;height:44px;line-height:44px;margin:0 3px;border-radius:12px;background:' +
+      (v >= 4 ? "#e6f6ec;color:#167a3e" : v === 3 ? "#fff4df;color:#9a6200" : "#fdeaea;color:#b42318") + ';text-decoration:none;font-weight:800;font-size:18px;text-align:center">' + v + "</a>";
+    return {
+      subject: "VOYO mobile: интернет работает?",
+      html: '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:520px;margin:0 auto;color:#16202e">' +
+        '<p style="font-size:19px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px">Интернет работает?</p>' +
+        '<p style="color:#8b93a5;font-size:14px;margin:0 0 14px">' + esc(label) + "</p>" +
+        '<p style="font-size:14.5px;line-height:1.6;margin:0 0 12px">Оцените в одно касание: 5 — всё отлично, 1 — не работает.</p>' +
+        '<p style="margin:0 0 14px;white-space:nowrap">' + [1, 2, 3, 4, 5].map(btn).join("") + "</p>" +
+        '<p style="font-size:13.5px;line-height:1.6;color:#3a4356;margin:0 0 14px">Поставите 1–3: сразу посмотрим вашу eSIM и напишем, как исправить.</p>' +
+        '<p style="font-size:12px;color:#a6adbd;margin:16px 0 0">VOYO mobile · интернет в поездке</p></div>',
+      text: "Интернет работает? " + label + "\n\nОцените: 5 — всё отлично, 1 — не работает.\n" + [5, 4, 3, 2, 1].map((v) => v + ": " + link(v)).join("\n"),
+    };
+  }
   function noNetLetter(item, label) {
     const acc = BASE_URL + "/esim/account?e=" + encodeURIComponent(item.email) + "&t=" + signEmail(item.email);
     return {
@@ -5512,7 +5586,7 @@ function mount(app, opts) {
     try {
       for (const item of esimsToWatch()) {
         const mark = sent[item.esimId] || {};
-        if (mark.expiry && mark.lowData && mark.noNet) continue;          // по этой eSIM всё уже сказано
+        if (mark.expiry && mark.lowData && mark.noNet && mark.works) continue;          // по этой eSIM всё уже сказано
         let usage = null;
         try { usage = await providerFor(item.esimId).getUsage(item.esimId); } catch (_) { continue; }
         // у суточного пакета трафик обнуляется каждый день — «почти закончился» не пишем
@@ -5554,6 +5628,20 @@ function mount(app, opts) {
             console.log("esim: «нет интернета» написали первыми,", item.esimId);
           }
         }
+        // 0б) «Интернет работает? 1–5» — один раз, через 2–4 дня после первого подключения и только если
+        //     интернет шёл (хоть 1 МБ). Не спрашиваем: аннулированные, служебные, без почты, вторые места пакета.
+        if (!mark.works) {
+          const actTs = packs.map((x) => (x.activatedAt ? new Date(x.activatedAt).getTime() : 0)).filter(Boolean).sort()[0] || 0;
+          const age = actTs ? Date.now() - actTs : 0;
+          const o0 = readJson(ORDERS_FILE, []).find((o) => o.mmOrderId === item.esimId) || {};
+          const seat = seatOf(item.esimId);
+          if (!item.email || o0.annulledAt || isTestOrder(o0) || (seat && seat.n > 1) || (actTs && age > 4 * 864e5)) mark.works = -1;
+          else if (actTs && age >= 2 * 864e5 && totalMb - leftMb >= 1) {
+            await opts.sendMail(Object.assign({ to: item.email }, worksLetter(item, item.label || "eSIM"))).catch(() => {});
+            mark.works = Date.now(); mails++;
+            console.log("esim: «интернет работает?» отправили,", item.esimId);
+          }
+        }
         // 1) срок на исходе — считаем только по активированным, у остальных отсчёт ещё не пошёл
         if (!mark.expiry && activated && daysLeft !== null && daysLeft <= NOTIFY_DAYS_BEFORE && daysLeft >= 0) {
           const canTopup = await hasTopups(item.productId);
@@ -5580,7 +5668,7 @@ function mount(app, opts) {
           }
           mark.lowData = Date.now(); mails++;
         }
-        if (mark.expiry || mark.lowData || mark.noNet) sent[item.esimId] = mark;   // −1 = напоминание не нужно
+        if (mark.expiry || mark.lowData || mark.noNet || mark.works) sent[item.esimId] = mark;   // −1 = напоминание не нужно
         await new Promise((r) => setTimeout(r, 400));       // не долбим API поставщика
       }
       writeJson(NOTIFY_FILE, sent);
