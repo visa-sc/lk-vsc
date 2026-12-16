@@ -2336,7 +2336,7 @@ function mount(app, opts) {
             phone: g.order.phone, email: g.order.email, tgChatId: g.order.tgChatId, custKey: g.order.custKey,
             discountRub: Math.max(0, (g.order.listPriceRub || 0) - (g.order.extraUnitRub || 0)), discountKind: "extra",
             groupOf: id, paymentId: g.order.paymentId, ads: g.order.ads, lang: g.order.lang, vid: g.order.vid,
-            fromLk: g.order.fromLk, base: g.order.base, brand: g.order.brand,
+            fromLk: g.order.fromLk, lkPhone: g.order.lkPhone, base: g.order.base, brand: g.order.brand,
           };
           kids.push(child); all.unshift(child);
         }
@@ -3278,7 +3278,7 @@ function mount(app, opts) {
     const gift = {
       id: crypto.randomBytes(6).toString("hex"), ts: Date.now(), status: "done",
       productId: plan.id, label: "eSIM " + (plan.title || "") + " · замена",
-      priceRub: 0, listPriceRub: 0, email: o.email || null, phone: o.phone || null,
+      priceRub: 0, listPriceRub: 0, email: o.email || null, phone: o.phone || null, lkPhone: o.lkPhone || undefined,
       custKey: o.custKey || normEmail(o.email) || null, tgChatId: o.tgChatId || null,
       base: o.base || BASE_URL, paidAt: Date.now(), src: "esimaccess",
       mmOrderId: fresh.orderId, iccid: fresh.iccid || null, costUsd: plan.costUsd || null,
@@ -3426,7 +3426,7 @@ function mount(app, opts) {
     const gift = {
       id: crypto.randomBytes(6).toString("hex"), ts: Date.now(), status: "done",
       productId: spare.productId, label: (spare.label || "eSIM") + " · для спутника, замена",
-      priceRub: 0, listPriceRub: 0, email: spare.email || null, phone: spare.phone || null,
+      priceRub: 0, listPriceRub: 0, email: spare.email || null, phone: spare.phone || null, lkPhone: spare.lkPhone || undefined,
       custKey: spare.custKey || null, tgChatId: spare.tgChatId || null,
       base: spare.base || BASE_URL, paidAt: Date.now(), src: "esimaccess",
       mmOrderId: fresh.orderId, iccid: fresh.iccid || null, costUsd: spare.costUsd || null,
@@ -4775,6 +4775,8 @@ function mount(app, opts) {
   // ссылка из письма открывалась в Safari — иконка так и оставалась без входа.
   // Теперь в письме ещё и 6 цифр: вводятся там, где просили вход. 15 минут, 5 попыток.
   const _loginCodes = new Map(); // email → { code, exp, tries }
+  const _codeFails = new Map();  // ключ (почта или IP) → [время неудачи…], за последний час
+  function codeFailsOf(k) { const now = Date.now(); const a = (_codeFails.get(k) || []).filter((t) => now - t < 3600e3); _codeFails.set(k, a); return a; }
   app.post("/esim/api/account/login", (req, res) => {
     const email = normEmail((req.body || {}).email);
     if (!validEmail(email)) return res.status(400).json({ success: false, message: "Введите корректный email." });
@@ -4813,10 +4815,17 @@ function mount(app, opts) {
   app.post("/esim/api/account/code", (req, res) => {
     const email = normEmail((req.body || {}).email);
     const code = String((req.body || {}).code || "").replace(/\D/g, "");
+    const ip = String(req.headers["x-real-ip"] || req.ip || "");
+    // не больше 10 неверных кодов в час на почту и 30 на адрес — новый код счётчик не обнуляет
+    if (codeFailsOf("e:" + email).length >= 10 || codeFailsOf("i:" + ip).length >= 30)
+      return res.status(429).json({ success: false, expired: true, message: "Слишком много попыток. Попробуйте через час или войдите по ссылке из письма." });
     const r = email && _loginCodes.get(email);
-    if (!r || Date.now() > r.exp) return res.status(400).json({ success: false, message: "Код устарел. Запросите новый." });
-    if (r.tries >= 5) return res.status(429).json({ success: false, message: "Слишком много попыток. Запросите новый код." });
-    if (code !== r.code) { r.tries++; return res.status(400).json({ success: false, message: "Неверный код. Проверьте цифры из письма." }); }
+    if (!r || Date.now() > r.exp) return res.status(400).json({ success: false, expired: true, message: "Код устарел. Запросите новый." });
+    if (r.tries >= 5) return res.status(429).json({ success: false, expired: true, message: "Слишком много попыток. Запросите новый код." });
+    if (code !== r.code) {
+      r.tries++; codeFailsOf("e:" + email).push(Date.now()); codeFailsOf("i:" + ip).push(Date.now());
+      return res.status(400).json({ success: false, message: "Неверный код. Проверьте цифры из письма." });
+    }
     _loginCodes.delete(email);
     setSession(res, email);
     res.json({ success: true, email, t: signEmail(email) });
@@ -6950,7 +6959,7 @@ function mount(app, opts) {
       const gift = {
         id: crypto.randomBytes(6).toString("hex"), ts: Date.now(), status: "done",
         productId: plan.id, label: "eSIM " + (plan.title || "") + " · замена",
-        priceRub: 0, listPriceRub: 0, email: o.email || null, phone: o.phone || null,
+        priceRub: 0, listPriceRub: 0, email: o.email || null, phone: o.phone || null, lkPhone: o.lkPhone || undefined,
         custKey: o.custKey || normEmail(o.email) || null, tgChatId: o.tgChatId || null,
         base: o.base || BASE_URL, paidAt: Date.now(), src: "esimaccess",
         mmOrderId: fresh.orderId, iccid: fresh.iccid || null, costUsd: plan.costUsd || null,

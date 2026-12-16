@@ -474,8 +474,8 @@
   });
   var LGMAIL = "", waitT = 0;
   function enterAs(email, t){
-    if(EMBED){ location.replace(keepEmbed("/esim/account")); return; }
-    location.replace("/esim/account?e=" + encodeURIComponent(email) + "&t=" + encodeURIComponent(t));
+    // с подписью и в ЛК: так сервер привяжет почту к кабинету (адрес страница потом очистит)
+    location.replace(keepEmbed("/esim/account?e=" + encodeURIComponent(email) + "&t=" + encodeURIComponent(t)));
   }
   // нажали ссылку в письме в этом же браузере — страница войдёт сама
   function waitSession(){
@@ -497,6 +497,7 @@
       var j = await r.json();
       if(j && j.success){ clearInterval(waitT); enterAs(j.email, j.t); return; }
       m.style.color="var(--red,#b0263a)"; m.textContent = (j && j.message) || "Неверный код.";
+      if(j && j.expired){ var lb = el("lgBtn"); lb.style.display = ""; lb.disabled = false; lb.textContent = "Прислать новый код"; el("lgCode").value = ""; }
     }catch(e){ m.style.color="var(--red,#b0263a)"; m.textContent="Не получилось, попробуйте ещё раз."; }
     this.disabled = false; this.textContent = "Войти";
   });

@@ -27,7 +27,13 @@
   var SKEY = "voyo_nav_shop";
   // Витрина: последняя открытая (страна, партнёр, /vsc), иначе главная витрина бренда
   if (PAGE === "shop") {
-    try { sessionStorage.setItem(SKEY, location.pathname + location.search.replace(/([?&])embed=1&?/, "$1").replace(/[?&]$/, "")); } catch (e) {}
+    // только путь и метки бренда/реферала: без ?p= (снова открыл бы окно покупки) и рекламных меток
+    try {
+      var keep = new URLSearchParams(), cur = new URLSearchParams(location.search);
+      ["ref", "b"].forEach(function (k) { if (cur.get(k) !== null) keep.set(k, cur.get(k)); });
+      var qs2 = keep.toString();
+      sessionStorage.setItem(SKEY, location.pathname + (qs2 ? "?" + qs2 : ""));
+    } catch (e) {}
   }
   var shopHref = vsc && esimHost ? "/vsc" : "/esim";
   try { shopHref = sessionStorage.getItem(SKEY) || shopHref; } catch (e) {}
@@ -213,7 +219,9 @@
           if (openNow !== "me") return;
           var h = "<h3>Профиль</h3>";
           if (j && j.email) {
-            var n = (j.esims || []).length;
+            // продления идут отдельными строками с тем же url: считаем eSIM, а не строки (16.12.2026)
+            var seen = {}, n = 0;
+            (j.esims || []).forEach(function (x) { if (x && x.topup) return; var k = (x && x.url) || Math.random(); if (!seen[k]) { seen[k] = 1; n++; } });
             h += '<div class="vn-who"><span class="ic">' + I.mail + '</span><span class="tx"><b>' + esc(j.email) + "</b><small>" +
               (n ? "eSIM в кабинете: " + n : "Вход по этой почте") + "</small></span></div>";
             h += item("a", 'href="/esim/account"', "my", "Мои eSIM", "Остаток, QR-код и продление");
