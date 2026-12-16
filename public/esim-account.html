@@ -348,6 +348,8 @@
       el("who").textContent = j.email;
       // Бонусы и приглашение друзей
       el("bonusBox").style.display = "block";
+      // из нижнего меню «Профиль → Бонусы и приглашения» (16.12.2026)
+      if(location.hash === "#bonus") setTimeout(function(){ try{ el("bonusBox").scrollIntoView({behavior:"smooth", block:"center"}); }catch(e){} }, 120);
       el("bonusV").textContent = RU(j.balanceRub || 0) + " ₽";
       el("bonusS").innerHTML = "Приглашайте друзей — по " + RU(j.refBonus) + " ₽ вам и другу на баланс." +
         (j.balanceRub > 0 ? "<br/>Ваши бонусы спишутся сами со следующей покупки." : "");
@@ -458,5 +460,6 @@
 })();
 </script>
 <script src="/esim-support.js" defer></script>
+<script src="/esim-nav.js" data-page="my" defer></script>
 </body>
 </html>

@@ -115,7 +115,7 @@
     </div>
   </div>
 
-  <details>
+  <details id="install">
     <summary>Инструкция: как установить eSIM</summary>
     <ol>
       <li><b>Проверьте телефон.</b> eSIM поддерживают iPhone XR и новее, Samsung S20 и новее, Pixel 3 и новее. Телефон не должен быть залочен под одного оператора.</li>
@@ -193,5 +193,11 @@
 })();
 </script>
 <script src="/esim-support.js" defer></script>
+<script src="/esim-nav.js" data-page="help" defer></script>
+<script>
+  // из нижнего меню «Помощь → Как установить eSIM»: раскрыть инструкцию (16.12.2026)
+  (function(){ function go(){ if(location.hash !== "#install") return; var d = document.getElementById("install"); if(!d) return; d.open = true; setTimeout(function(){ try{ d.scrollIntoView({behavior:"smooth", block:"start"}); }catch(e){} }, 60); }
+    go(); window.addEventListener("hashchange", go); })();
+</script>
 </body>
 </html>
