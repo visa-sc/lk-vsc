@@ -1483,7 +1483,8 @@
     var j = await recalc();
     if(j && j.promoOk){
       msg.style.color = "var(--green)";
-      msg.textContent = "Скидка по вашей ссылке применена: −" + RU(j.discountRub) + " ₽";
+      msg.textContent = (Number(j.discountRub) > 0) ? "Скидка по вашей ссылке применена: −" + RU(j.discountRub) + " ₽"
+        : "Код по вашей ссылке учтён.";   // без «−0 ₽» (16.12.2026)
       return;
     }
     PROMO = "";
