@@ -4771,6 +4771,10 @@ function mount(app, opts) {
   // Вход в кабинет по email: клиент сменил телефон или потерял письмо.
   // Пароля нет специально — лишний барьер на покупке; ключ это почта.
   const _loginAt = new Map(); // антиспам: не чаще раза в минуту на адрес
+  // Код из письма (16.12.2026, Андрей): у иконки «на экране» iPhone свои cookies, и
+  // ссылка из письма открывалась в Safari — иконка так и оставалась без входа.
+  // Теперь в письме ещё и 6 цифр: вводятся там, где просили вход. 15 минут, 5 попыток.
+  const _loginCodes = new Map(); // email → { code, exp, tries }
   app.post("/esim/api/account/login", (req, res) => {
     const email = normEmail((req.body || {}).email);
     if (!validEmail(email)) return res.status(400).json({ success: false, message: "Введите корректный email." });
@@ -4782,24 +4786,40 @@ function mount(app, opts) {
     if (now - prev < 60000) return res.json({ success: true, sent: mine.length > 0, found: mine.length > 0 });
     _loginAt.set(email, now);
     if (mine.length && opts && opts.sendMail) {
+      const code = String(crypto.randomInt(100000, 1000000));
+      _loginCodes.set(email, { code, exp: now + 15 * 60e3, tries: 0 });
       const acc = baseFor(req) + "/esim/account?e=" + encodeURIComponent(email) + "&t=" + signEmail(email) +
         ((req.body || {}).lk ? "&lk=1" : "");
       opts.sendMail({
         to: email,
-        subject: "VOYO mobile: вход в кабинет",
+        subject: "VOYO mobile: код входа " + code,
         html: '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:520px;margin:0 auto;color:#16202e">' +
           '<p style="font-size:19px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px">Вход в кабинет VOYO mobile</p>' +
           '<p style="color:#8b93a5;font-size:14px;line-height:1.6;margin:0 0 18px">У вас ' + mine.length +
-          ' eSIM. Нажмите кнопку — откроется кабинет с QR-кодами и остатком трафика.</p>' +
+          ' eSIM. Введите код на экране входа или нажмите кнопку — откроется кабинет с QR-кодами и остатком трафика.</p>' +
+          '<p style="margin:0 0 18px;font-size:14px;color:#16202e">Код для входа: <b style="font-size:24px;letter-spacing:.12em">' + code + '</b>' +
+          '<br/><span style="font-size:12.5px;color:#8b93a5">Действует 15 минут.</span></p>' +
           '<p style="margin:0 0 18px"><a href="' + acc + '" style="display:inline-block;background:#3589bd;color:#fff;' +
           'text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:12px">Войти в кабинет</a></p>' +
           '<p style="font-size:12.5px;line-height:1.6;color:#8b93a5;margin:0">Ссылка постоянная — сохраните письмо. ' +
           'Если вход запрашивали не вы, просто удалите письмо.</p></div>',
-        text: "Вход в кабинет VOYO mobile\n\nУ вас " + mine.length + " eSIM.\nОткройте ссылку: " + acc +
+        text: "Вход в кабинет VOYO mobile\n\nКод для входа: " + code + " (действует 15 минут)\n\nУ вас " + mine.length + " eSIM.\nИли откройте ссылку: " + acc +
               "\n\nСсылка постоянная — сохраните письмо.",
       }).catch((e) => console.error("esim login mail:", e.message));
     }
     res.json({ success: true, sent: mine.length > 0, found: mine.length > 0 });
+  });
+
+  app.post("/esim/api/account/code", (req, res) => {
+    const email = normEmail((req.body || {}).email);
+    const code = String((req.body || {}).code || "").replace(/\D/g, "");
+    const r = email && _loginCodes.get(email);
+    if (!r || Date.now() > r.exp) return res.status(400).json({ success: false, message: "Код устарел. Запросите новый." });
+    if (r.tries >= 5) return res.status(429).json({ success: false, message: "Слишком много попыток. Запросите новый код." });
+    if (code !== r.code) { r.tries++; return res.status(400).json({ success: false, message: "Неверный код. Проверьте цифры из письма." }); }
+    _loginCodes.delete(email);
+    setSession(res, email);
+    res.json({ success: true, email, t: signEmail(email) });
   });
 
   // Привязка почты к покупкам из телеграм-бота: там контакт — телефон, и на

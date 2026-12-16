@@ -1211,7 +1211,7 @@
         "Выбираете пакет, сканируете QR-код — пользуетесь интернетом без роуминга.";
       try{ document.title = "Интернет " + pre + " " + byPath.where + " от " + RU(min) + " ₽ — VOYO mobile"; }catch(e){}
     }
-    choose(iso);
+    choose(iso, true);   // без прокрутки к пакетам: страница открывается сверху и не скачет (16.12.2026)
     try{ window.scrollTo({ top: 0 }); }catch(e){}
   }
 
@@ -1302,13 +1302,13 @@
     try{ document.title = "eSIM для поездок от " + RU(min) + " ₽ — VOYO mobile"; }catch(e){}
   }
 
-  function choose(iso){
+  function choose(iso, quiet){
     track("country");                   // воронка: открылся список пакетов страны (на /turkey, /china — сразу)
     current = iso;
     selDays = null; selGb = null; oDays = 0; oGb = 0; oType = 0;
     closeAll();
     document.querySelectorAll(".chip").forEach(function(c){ c.classList.toggle("on", c.getAttribute("data-iso")===iso); });
-    renderPacks();
+    renderPacks(!!quiet);
   }
 
   /* ── чипы популярных + «Все N стран» ── */

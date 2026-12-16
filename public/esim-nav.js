@@ -51,11 +51,11 @@
   var css = document.createElement("style");
   css.id = "vn-style";
   css.textContent = [
-    // Меню: размеры и анимации как у .lkl-nav кабинета, вид как у Instagram (16.12.2026, Андрей):
-    // белая пилюля с лёгкой тенью, тёмные контурные иконки без подписей, активная — на мягкой подложке
+    // Меню — копия .lkl-nav из кабинета (те же размеры, тени, кривые анимации)
     ".vn{position:fixed;left:50%;transform:translateX(-50%);z-index:99;bottom:calc(20px + env(safe-area-inset-bottom));",
     "width:min(430px,calc(100% - 18px));height:60px;display:none;align-items:center;padding:0 6px;box-sizing:border-box;",
-    "background:rgba(255,255,255,.94);",
+    // цвета спокойнее, по образцу Instagram (16.12.2026, Андрей): белая пилюля, мягкая тень, тёмные иконки
+    "background:rgba(255,255,255,.95);",
     "border:1px solid rgba(16,24,40,.07);border-radius:34px;",
     "box-shadow:0 10px 30px -12px rgba(16,24,40,.22),0 1px 3px rgba(16,24,40,.05);",
     "-webkit-backdrop-filter:saturate(1.7) blur(18px);backdrop-filter:saturate(1.7) blur(18px);",
@@ -64,21 +64,26 @@
     "@media(max-width:760px){.vn{display:flex;}}",
     ".vn.away{opacity:0;pointer-events:none;transform:translate(-50%,26px);}",
     ".vn.min{height:50px;width:min(286px,calc(100% - 34px));box-shadow:0 6px 18px -8px rgba(16,24,40,.24),0 1px 3px rgba(16,24,40,.05);}",
-    ".vn.min .nit{padding:8px 16px;}.vn.min svg{width:22px;height:22px;}",
-    ".vn a,.vn button{flex:1;border:0;background:transparent;cursor:pointer;color:#1f2633;display:flex;align-items:center;",
+    ".vn.min .lb{display:none!important;}.vn.min .nit{padding:8px 13px;}.vn.min svg{width:21px;height:21px;}",
+    ".vn a,.vn button{flex:1;border:0;background:transparent;cursor:pointer;color:#2a3342;display:flex;align-items:center;",
     "justify-content:center;padding:0 3px;font:inherit;text-decoration:none;transition:color .18s ease;-webkit-tap-highlight-color:transparent;min-width:0;}",
-    ".vn .nit{display:flex;align-items:center;justify-content:center;padding:10px 22px;border-radius:999px;background:transparent;",
+    ".vn .nit{display:flex;align-items:center;gap:6px;padding:9px 10px;border-radius:999px;background:transparent;",
     "transition:background .2s ease,transform .24s cubic-bezier(.34,1.4,.5,1);}",
-    ".vn .act{color:#1c5f8a;}.vn .act .nit{background:#e9f2f9;}.vn .act svg{stroke-width:2.2;}",
-    ".brand-vsc .vn .act{color:#007aa6;}.brand-vsc .vn .act .nit{background:#e5f5fb;}",
+    ".vn .act{color:#1c5f8a;}.vn .act .nit{background:#e8f1f8;}.vn .act svg{stroke-width:2.1;}",
+    ".brand-vsc .vn .act{color:#007aa6;}.brand-vsc .vn .act .nit{background:#e3f4fb;}",
     ".vn a:active .nit,.vn button:active .nit{transform:scale(.94);}",
-    ".vn svg{width:24px;height:24px;display:block;flex:none;}",
-    ".vn .lb{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;}",  // подпись только для экранного диктора
+    ".vn svg{width:22px;height:22px;display:block;flex:none;}",
+    ".vn .lb{font-size:12px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;display:none;}",
+    ".vn .act .lb{display:block;}",
     ".vn-sp{height:calc(96px + env(safe-area-inset-bottom));display:none;}@media(max-width:760px){.vn-sp{display:block;}}",
     // всё, что прибито к низу экрана на страницах, поднимаем над меню
     "@media(max-width:760px){body.vn-on .vc-fab{bottom:calc(96px + env(safe-area-inset-bottom,0px))!important;}",
     "body.vn-on .vc-tip{bottom:calc(107px + env(safe-area-inset-bottom,0px))!important;}",
-    "body.vn-on .toast{bottom:calc(100px + env(safe-area-inset-bottom))!important;}}",
+    "body.vn-on .toast{bottom:calc(100px + env(safe-area-inset-bottom))!important;}",
+    // на телефоне «Мои eSIM», Tg-бот и почта в шапке дублируют нижнее меню и «Профиль» (16.12.2026, Андрей)
+    "body.vn-on a.mine.my,body.vn-on .hdr a.tgl,body.vn-on .hdr a.shop.my,body.vn-on #who{display:none!important;}}",
+    // переход между страницами плавный, меню стоит на месте (Safari 18.2+, Chrome 126+; где нет — как раньше)
+    "@view-transition{navigation:auto;}.vn{view-transition-name:vn-nav;}",
     // лист снизу для «Помощи» и «Профиля»
     ".vn-ovl{position:fixed;inset:0;z-index:97;background:rgba(18,28,42,.42);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);",
     "opacity:0;pointer-events:none;transition:opacity .24s ease;}",

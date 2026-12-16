@@ -115,7 +115,10 @@
   }
   function render() {
     var a = fresh(rd());
-    if (!shown() || !a.length) { if (fab) fab.style.display = "none"; if (tip) tip.classList.remove("on"); return; }
+    // 16.12.2026: класс снимаем, только если он есть. classList.remove() пишет атрибут даже без
+    // изменений, MutationObserver ниже снова зовёт render — и после «Убрать» последнего пакета
+    // страница зависала в бесконечном цикле (не работал даже крестик).
+    if (!shown() || !a.length) { if (fab && fab.style.display !== "none") fab.style.display = "none"; if (tip && tip.classList.contains("on")) tip.classList.remove("on"); return; }
     build();
     // пока открыто окно покупки, кнопку прячем, чтобы не лезла поверх
     var buying = document.querySelector(".ovl.on");
@@ -169,7 +172,7 @@
     });
   }
   function openList() { if (tip) tip.classList.remove("on"); fillList(); ovl.classList.add("on"); document.body.style.overflow = "hidden"; }
-  function closeList() { if (ovl) ovl.classList.remove("on"); document.body.style.overflow = ""; }
+  function closeList() { if (ovl && ovl.classList.contains("on")) ovl.classList.remove("on"); document.body.style.overflow = ""; }
 
   function start() {
     render();

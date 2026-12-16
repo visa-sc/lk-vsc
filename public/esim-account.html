@@ -245,6 +245,11 @@
     <input id="lgEmail" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com"
       style="width:100%;border:1px solid var(--line);border-radius:14px;padding:14px 15px;font:inherit;font-size:15.5px;margin-bottom:10px;text-align:left" />
     <button class="btn" id="lgBtn" type="button" style="margin-top:0">Прислать ссылку</button>
+    <div id="lgCodeBox" style="display:none">
+      <input id="lgCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="Код из письма"
+        style="width:100%;border:1px solid var(--line);border-radius:14px;padding:14px 15px;font:inherit;font-size:20px;letter-spacing:.2em;margin-bottom:10px;text-align:center" />
+      <button class="btn" id="lgCodeBtn" type="button" style="margin-top:0">Войти</button>
+    </div>
     <div id="lgMsg" style="font-size:13px;margin-top:12px;line-height:1.55"></div>
   </div>
 
@@ -449,9 +454,12 @@
       var j = await r.json();
       if(j && j.found){
         // Письмо ушло — форма больше не нужна, вместо неё простая инструкция
+        // 16.12.2026: в письме и ссылка, и код. Код вводится здесь же — так входит и иконка
+        // «на экране» iPhone (у неё свои cookies, ссылка из письма открывается в Safari)
         el("lgTitle").textContent = "Проверьте почту";
-        el("lgSub").innerHTML = "Отправили ссылку для входа на <b>"+esc(v)+"</b>.<br/>Если письма нет — загляните в папку «Спам».";
+        el("lgSub").innerHTML = "Отправили код и ссылку на <b>"+esc(v)+"</b>.<br/>Введите код из письма. Если письма нет, загляните в «Спам».";
         el("lgEmail").style.display="none"; this.style.display="none"; m.textContent="";
+        el("lgCodeBox").style.display="block"; LGMAIL = v; waitSession();
       } else {
         // Такой почты у нас нет — форму оставляем, чтобы человек ввёл другую
         el("lgEmail").classList.add("bad");
@@ -463,6 +471,38 @@
       m.style.color="var(--red,#b0263a)"; m.textContent="Не получилось, попробуйте ещё раз.";
       this.disabled=false; this.textContent="Прислать ссылку";
     }
+  });
+  var LGMAIL = "", waitT = 0;
+  function enterAs(email, t){
+    if(EMBED){ location.replace(keepEmbed("/esim/account")); return; }
+    location.replace("/esim/account?e=" + encodeURIComponent(email) + "&t=" + encodeURIComponent(t));
+  }
+  // нажали ссылку в письме в этом же браузере — страница войдёт сама
+  function waitSession(){
+    var n = 0;
+    clearInterval(waitT);
+    waitT = setInterval(async function(){
+      if(++n > 200){ clearInterval(waitT); return; }
+      if(document.hidden) return;
+      try{ var s = await (await fetch("/esim/api/session",{credentials:"same-origin",cache:"no-store"})).json();
+        if(s && s.email){ clearInterval(waitT); location.replace(EMBED ? keepEmbed("/esim/account") : "/esim/account"); } }catch(e){}
+    }, 3000);
+  }
+  el("lgCodeBtn").addEventListener("click", async function(){
+    var m = el("lgMsg"), c = el("lgCode").value.replace(/\D/g,"");
+    if(c.length !== 6){ m.style.color="var(--red,#b0263a)"; m.textContent="В коде 6 цифр."; return; }
+    this.disabled = true; this.textContent = "Входим…";
+    try{
+      var r = await fetch("/esim/api/account/code",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:LGMAIL, code:c})});
+      var j = await r.json();
+      if(j && j.success){ clearInterval(waitT); enterAs(j.email, j.t); return; }
+      m.style.color="var(--red,#b0263a)"; m.textContent = (j && j.message) || "Неверный код.";
+    }catch(e){ m.style.color="var(--red,#b0263a)"; m.textContent="Не получилось, попробуйте ещё раз."; }
+    this.disabled = false; this.textContent = "Войти";
+  });
+  el("lgCode").addEventListener("input",function(){
+    el("lgMsg").textContent="";
+    if(this.value.replace(/\D/g,"").length === 6) el("lgCodeBtn").click();   // подставили из письма — входим сразу
   });
   el("lgEmail").addEventListener("keydown",function(e){ if(e.key==="Enter") el("lgBtn").click(); });
   el("lgEmail").addEventListener("input",function(){ this.classList.remove("bad"); el("lgMsg").textContent=""; });
