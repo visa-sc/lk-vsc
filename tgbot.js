@@ -773,7 +773,7 @@ async function payLink(chatId) {
   const j = await api("post", "/esim/api/pay/start", {
     productId: p.id, email: st.email || "", phone: st.phone || "",
     promo: st.promo || "", ref: st.ref || "", useBalance: !!st.useBalance, tgChatId: String(chatId), qty: qtyOf(st),
-  });
+  }, { "x-tg-secret": hookSecret() });   // бонусы списывает только бот (16.12.2026)
   if (!j || !j.success || !j.url) {
     return send(chatId, "Не получилось открыть оплату. Попробуйте ещё раз или напишите в «🛟 Поддержка».");
   }
@@ -1031,7 +1031,7 @@ async function startTopup(chatId, localId, productId) {
     productId, parent: u.searchParams.get("o"), t: u.searchParams.get("t"),
     email: st.email || "", phone: st.phone || "", tgChatId: String(chatId),
     promo: st.promo || "", useBalance: !!st.useBalance,
-  });
+  }, { "x-tg-secret": hookSecret() });
   if (!j || !j.success || !j.url) {
     return send(chatId, "Не получилось открыть оплату продления. Напишите нам через кнопку «🛟 Поддержка».");
   }

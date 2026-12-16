@@ -1384,7 +1384,7 @@ function giftClaim(code, who) {
   addBalance(who, g.rub, "Подарок по ссылке " + g.code);
   return Object.assign(g, { claimed: true });
 }
-function priceWithDiscounts({ listPrice, costRub, email, promoCode, refCode, useBalance, extraBalance, channel }) {
+function priceWithDiscounts({ listPrice, costRub, email, promoCode, refCode, useBalance, extraBalance, channel, ownBalance }) {
   // Личный код клиента работает и в поле промокода: человеку всё равно, как
   // называется код друга, а объяснять разницу в письме незачем.
   if (promoCode && !refCode) {
@@ -1460,7 +1460,8 @@ function priceWithDiscounts({ listPrice, costRub, email, promoCode, refCode, use
     out.discountKind = null; out.promoCode = null; out.promoReason = "floor";
   }
   const cust = getCustomer(email, false);
-  out.balanceRub = ((cust && cust.balanceRub) || 0) + (Number(extraBalance) || 0);   // + подарок по ссылке, ещё не начисленный
+  // ownBalance === false: почта не подтверждена (вписали руками) — её бонусы не видны и не тратятся (16.12.2026)
+  out.balanceRub = (ownBalance === false ? 0 : ((cust && cust.balanceRub) || 0)) + (Number(extraBalance) || 0);   // + подарок по ссылке, ещё не начисленный
   // Баллы идут в дело, только если скидки не было: не больше половины пакета,
   // не больше самого баланса и так, чтобы цена не пробила пол по себестоимости.
   if (out.discountKind && out.discountKind !== "partner") out.balanceBlockedBy = out.discountKind;
@@ -1956,10 +1957,10 @@ function mount(app, opts) {
         const cancelled0 = !!(usage && usage.canceled) || !!first0.annulledAt;   // 09.12.2026
         markExpiry(usage, first0.ts, prod0 && prod0.days); noteExpiry(o, usage, cancelled0);
         const plan0 = planRu(prod0, first0.label || view.title);
-        if (owner) setSession(res, owner);
+        const mine = !!owner && readSession(req) === owner;   // ссылка на одну eSIM не открывает весь кабинет (16.12.2026)
         return res.json({
           success: true, pay: tbank.ready(), you: owner || readSession(req),
-          conv: convPayload(orderByProviderId(o)), seat: seatOf(o), acc: owner ? { e: owner, t: signEmail(owner) } : null, ref: refOf(owner, req),
+          conv: convPayload(orderByProviderId(o)), seat: seatOf(o), acc: mine ? { e: owner, t: signEmail(owner) } : null, ref: refOf(owner, req),
           order: { id: o, state: "Completed", title: view.title, operator: publicOperator(view.operator), qrDataUrl: view.qrDataUrl,
             lpa: view.lpa, activationCode: view.activationCode, smdp: view.smdp, apn: view.apn, iccid: view.iccid,
             plan: plan0.text, cc: plan0.cc, cancelled: cancelled0 },
@@ -2010,13 +2011,13 @@ function mount(app, opts) {
         .sort((x, y) => vol(x) - vol(y) || x.priceRub - y.priceRub)
         .slice(0, 8);
       const owner = emailOfProviderOrder(o);
-      if (owner) setSession(res, owner);
+      const mine = !!owner && readSession(req) === owner;   // ссылка на одну eSIM не открывает весь кабинет (16.12.2026)
       const cancelled = /refund|cancel/i.test(String((order && order.orderState) || ""));
       markExpiry(usage, first.ts, base.days); noteExpiry(o, usage, cancelled);
       const plan1 = planRu(base.id ? base : null, first.label || li.title);
       res.json({
         success: true, pay: tbank.ready(), you: owner || readSession(req), seat: seatOf(o),
-        acc: owner ? { e: owner, t: signEmail(owner) } : null, ref: refOf(owner, req),
+        acc: mine ? { e: owner, t: signEmail(owner) } : null, ref: refOf(owner, req),
         order: {
           id: o, state: (order && order.orderState) || null, title: li.title || "", operator: publicOperator(li.providerName),
           qrDataUrl: det.QR_CODE || null, lpa: det.LOCAL_PROFILE_ASSISTANT || null,
@@ -2604,10 +2605,15 @@ function mount(app, opts) {
       if (found.addon && !parentOrderId) return res.status(400).json({ success: false, message: "Топап без исходной eSIM." });
       const listPrice = tierRub(found.item.priceRub || retailFor(found.item, rate), b.tier);
       const who = custKey(email, tgChatId);
+      // Бонусы почты тратит только её владелец: открыт его кабинет, почта в ЛК визы или покупка из бота (16.12.2026)
+      const own = await ownsKey(req, who, tgChatId);
       // подарок по ссылке: начисляем на баланс (один раз) и сразу списываем в этой покупке
-      if (!parentOrderId && giftClaim(b.promo || b.ref, who)) { b.promo = ""; b.ref = ""; b.useBalance = true; }
+      let giftRub = 0;
+      if (!parentOrderId) { const g0 = giftOffer(b.promo || b.ref, who), was = g0 && g0.claimed;
+        if (giftClaim(b.promo || b.ref, who)) { b.promo = ""; b.ref = ""; b.useBalance = true; if (g0 && !was) giftRub = g0.rub; } }
       const calc = priceWithDiscounts({ listPrice, costRub: costFor(found.item, rate),
-        email: who, promoCode: b.promo, refCode: b.ref, useBalance: !!b.useBalance, channel: tgChatId ? "tg" : "site" });
+        email: who, promoCode: b.promo, refCode: b.ref, useBalance: !!b.useBalance, channel: tgChatId ? "tg" : "site",
+        ownBalance: own, extraBalance: own ? 0 : giftRub });
       const priceRub = calc.total;
       if (calc.discountKind === "test") activateTestCode(calc.promoCode, tgChatId ? "tg" : "site");
       // дополнительные eSIM — только у обычной покупки (не у продления)
@@ -2742,8 +2748,10 @@ function mount(app, opts) {
       const listPrice = tierRub(found.addon ? (found.item.priceRub || retailFor(found.item, rate)) : retailFor(found.item, rate), b.tier);
       const gift = giftOffer(b.promo || b.ref, who);
       if (gift) { b.promo = ""; b.ref = ""; b.useBalance = true; }
+      const own = await ownsKey(req, who, b.tgChatId);
       const calc = priceWithDiscounts({ listPrice, costRub: costFor(found.item, rate),
-        email: who, promoCode: b.promo, refCode: b.ref, useBalance: !!b.useBalance, extraBalance: gift && !gift.claimed ? gift.rub : 0, channel: b.tgChatId ? "tg" : "site" });
+        email: who, promoCode: b.promo, refCode: b.ref, useBalance: !!b.useBalance, extraBalance: gift && !gift.claimed ? gift.rub : 0, channel: b.tgChatId ? "tg" : "site",
+        ownBalance: own });
       const promoTried = String(b.promo || "").trim();
       const qty = qtyOf(b);
       const ex = extrasFor(calc, listPrice, costFor(found.item, rate));
@@ -2923,7 +2931,8 @@ function mount(app, opts) {
       if (st && st.Success && tbank.isPaid(st.Status)) { fulfil(id).catch(() => {}); return res.json({ success: true, status: "fulfilling" }); }
     }
     // Несколько eSIM в платеже: ждём, пока выдадутся все (до 5 минут), и отдаём ссылки
-    if (f.order.status === "done" && validEmail(f.order.email)) setSession(res, f.order.email);
+    // Кабинет почты заказа после оплаты НЕ открываем: почту вписали руками, и раньше так за цену
+    // дешёвого пакета открывался чужой кабинет. Свой кабинет — по ссылке или коду из письма (16.12.2026).
     let extra = [];
     const qty = Number(f.order.qty) || 1;
     if (qty > 1 && f.order.status === "done") {
@@ -4704,6 +4713,17 @@ function mount(app, opts) {
     const b = readJson(LKBIND_FILE, {});
     const list = b[phone] || [];
     if (list.indexOf(email) < 0) { list.unshift(email); b[phone] = list.slice(0, 5); writeJson(LKBIND_FILE, b); }
+  }
+  // Владеет ли посетитель ключом бонусов: открыт кабинет этой почты, почта в его ЛК визы,
+  // или запрос пришёл от нашего телеграм-бота (заголовок с секретом) (16.12.2026)
+  async function ownsKey(req, who, tgChatId) {
+    if (!who) return false;
+    const sec = process.env.ESIM_TG_SECRET || crypto.createHash("sha256").update("tg:" + (process.env.ESIM_TG_TOKEN || "")).digest("hex").slice(0, 24);
+    if (tgChatId && process.env.ESIM_TG_TOKEN && String(req.headers["x-tg-secret"] || "") === sec) return true;
+    if (/^tg:/.test(who)) return false;
+    if (readSession(req) === who) return true;
+    try { const lk = await lkEmails(req); if (lk && lk.emails.indexOf(who) >= 0) return true; } catch (_) {}
+    return false;
   }
   async function lkClientOnly(req) {
     if (!(opts && opts.lkClient)) return null;
