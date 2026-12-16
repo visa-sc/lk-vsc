@@ -669,20 +669,37 @@ function mount(app, deps) {
   // ── Статус номеров в АТС (просьба Андрея 23.09.2026) ──────────────────────
   // В кабинете OnlinePBX у каждого номера горит зелёная точка — это регистрация
   // линии у оператора. Метод trunks/get.json отдаёт ровно её: REGED значит номер
-  // на связи, любое другое значение — нет. Опрашиваем каждые 10 минут и держим
-  // журнал за двое суток: так видно не только «сейчас всё зелено», но и был ли
-  // сбой ночью, когда никто не смотрел.
+  // на связи, любое другое значение — нет. Опрашиваем раз в минуту (с 16.12.2026,
+  // до того раз в 10 минут) и держим журнал за двое суток: так видно не только
+  // «сейчас всё зелено», но и был ли сбой ночью, когда никто не смотрел.
+  // Сбой — номер не на связи 2 проверки подряд и дольше: одиночная проверка без
+  // регистрации — это секундная перерегистрация линии, звонки при ней идут.
+  // Ключ OnlinePBX держим 20 минут, чтобы не заводить новый на каждый опрос.
   const TRUNK_OK = "REGED";
-  async function pbxTrunks(pbx) {
+  const TRUNK_MIN_CHECKS = 2;            // столько проверок подряд без связи = сбой
+  let trunkAuth = null;                   // { dom, id, key, at } — ключ OnlinePBX на 20 минут
+  async function pbxTrunks(pbx, retried) {
     const dom = String(pbx.domain || "").trim();
     const form = (o) => new URLSearchParams(o).toString();
     const FH = { "Content-Type": "application/x-www-form-urlencoded" };
-    const auth = await axios.post("https://api2.onlinepbx.ru/" + dom + "/auth.json",
-      form({ auth_key: String(pbx.key || "").trim(), new: "true" }), { headers: FH, timeout: 30000 });
-    const a = auth.data;
-    if (!a || String(a.status) !== "1" || !a.data || !a.data.key_id) throw new Error("OnlinePBX не принял ключ");
-    const r = await axios.post("https://api2.onlinepbx.ru/" + dom + "/trunks/get.json", "", {
-      headers: Object.assign({}, FH, { "x-pbx-authentication": a.data.key_id + ":" + a.data.key }), timeout: 30000 });
+    if (!trunkAuth || trunkAuth.dom !== dom || Date.now() - trunkAuth.at > 20 * 60 * 1000) {
+      const auth = await axios.post("https://api2.onlinepbx.ru/" + dom + "/auth.json",
+        form({ auth_key: String(pbx.key || "").trim(), new: "true" }), { headers: FH, timeout: 30000 });
+      const a = auth.data;
+      if (!a || String(a.status) !== "1" || !a.data || !a.data.key_id) throw new Error("OnlinePBX не принял ключ");
+      trunkAuth = { dom, id: a.data.key_id, key: a.data.key, at: Date.now() };
+    }
+    let r;
+    try {
+      r = await axios.post("https://api2.onlinepbx.ru/" + dom + "/trunks/get.json", "", {
+        headers: Object.assign({}, FH, { "x-pbx-authentication": trunkAuth.id + ":" + trunkAuth.key }), timeout: 30000 });
+    } catch (e) {
+      const code = e && e.response && e.response.status;
+      if (!retried && (code === 401 || code === 403)) { trunkAuth = null; return pbxTrunks(pbx, true); }
+      throw e;
+    }
+    // ключ протух раньше 20 минут — АТС отвечает status 0: берём новый и повторяем один раз
+    if (r.data && String(r.data.status) === "0" && !retried) { trunkAuth = null; return pbxTrunks(pbx, true); }
     const list = (r.data && r.data.data) || [];
     if (!Array.isArray(list) || !list.length) throw new Error("АТС вернула пустой список номеров");
     return list.map((t) => ({
@@ -690,6 +707,7 @@ function mount(app, deps) {
     }));
   }
   let trunkRunning = false;
+  let lastDownSig = "";
   async function checkTrunks(why) {
     if (trunkRunning) return null;
     const cfg = store().config;
@@ -705,7 +723,10 @@ function mount(app, deps) {
       st.trunkLog = st.trunkLog.filter((x) => x.at >= cut);
       st.trunkNames = list.reduce((m, t) => { m[t.number] = t.name; return m; }, {});
       save();
-      if (down.length) console.error("PHONETEST-TRUNKS [" + (why || "cron") + "]: не на связи " + down.length + " из " + list.length + " — " + down.map((t) => t.number + " " + t.name).join(", "));
+      // в журнал pm2 — только когда набор отключённых номеров изменился (опрос раз в минуту)
+      const sig = down.map((t) => t.number).sort().join(",");
+      if (down.length && sig !== lastDownSig) console.error("PHONETEST-TRUNKS [" + (why || "cron") + "]: не на связи " + down.length + " из " + list.length + " — " + down.map((t) => t.number + " " + t.name).join(", "));
+      lastDownSig = sig;
       return { total: list.length, down };
     } catch (e) {
       const st = store();
@@ -717,9 +738,29 @@ function mount(app, deps) {
       return { error: e.message };
     } finally { trunkRunning = false; }
   }
-  // Каждые 10 минут; первый опрос через минуту после старта.
+  // Раз в минуту (с 16.12.2026); первый опрос через минуту после старта.
   setTimeout(() => { checkTrunks("startup").catch(() => {}); }, 60 * 1000);
-  setInterval(() => { checkTrunks("cron").catch(() => {}); }, 10 * 60 * 1000);
+  setInterval(() => { checkTrunks("cron").catch(() => {}); }, 60 * 1000);
+
+  // Отрезки «номер не на связи» по журналу опросов. Сбой — только если номер
+  // молчал TRUNK_MIN_CHECKS проверок подряд и больше (или молчит сейчас уже столько);
+  // одиночные пропуски считаем отдельно как перерегистрации (blips).
+  function trunkIncidents(entries, names) {
+    const open = {}, all = [];
+    entries.forEach((entry) => {
+      if (entry.error) return;                       // опрос не прошёл — не считаем сбоем номера
+      const now = {};
+      (entry.down || []).forEach((x) => { now[x.number] = x; });
+      Object.keys(now).forEach((num) => {
+        if (!open[num]) open[num] = { number: num, name: now[num].name || names[num] || "", status: now[num].status, from: entry.at, to: null, n: 0 };
+        open[num].n++;
+      });
+      Object.keys(open).forEach((num) => { if (!now[num]) { open[num].to = entry.at; all.push(open[num]); delete open[num]; } });
+    });
+    Object.keys(open).forEach((num) => all.push(open[num]));   // ещё не восстановился
+    const incidents = all.filter((x) => x.n >= TRUNK_MIN_CHECKS).map((x) => { const o = Object.assign({}, x); delete o.n; return o; });
+    return { incidents, blips: all.length - incidents.length };
+  }
 
   // Сводка по номерам за календарные сутки МСК: сколько опросов было и какие номера
   // теряли регистрацию. Инцидент закрывается первой проверкой, где номер снова на связи.
@@ -731,23 +772,12 @@ function mount(app, deps) {
     const from = Date.UTC(y, m - 1, d) - 3 * 3600 * 1000, to = from + 86400000;
     const inDay = log.filter((x) => x.at >= from && x.at < to);
     if (!inDay.length) return null;
-    const names = st.trunkNames || {};
-    const open = {}, incidents = [];
-    inDay.forEach((entry) => {
-      if (entry.error) return;
-      const now = {};
-      (entry.down || []).forEach((x) => { now[x.number] = x; });
-      Object.keys(now).forEach((num) => {
-        if (!open[num]) open[num] = { number: num, name: now[num].name || names[num] || "", status: now[num].status, from: entry.at, to: null };
-      });
-      Object.keys(open).forEach((num) => { if (!now[num]) { open[num].to = entry.at; incidents.push(open[num]); delete open[num]; } });
-    });
-    Object.keys(open).forEach((num) => incidents.push(open[num]));
+    const { incidents, blips } = trunkIncidents(inDay, st.trunkNames || {});
     const okChecks = inDay.filter((x) => !x.error);
     return {
       checks: okChecks.length, errors: inDay.length - okChecks.length,
       total: (okChecks[okChecks.length - 1] || {}).total || 0,
-      incidents: incidents.slice(0, 20),
+      incidents: incidents.slice(0, 20), blips,
     };
   }
 
@@ -1144,26 +1174,15 @@ function reconSummary() {
     const dayAgo = Date.now() - 24 * 3600 * 1000;
     const inDay = log.filter((x) => x.at >= dayAgo);
     const names = st.trunkNames || {};
-    const open = {}, incidents = [];
-    inDay.forEach((entry) => {
-      if (entry.error) return;                       // опрос не прошёл — не считаем сбоем номера
-      const downNow = {};
-      (entry.down || []).forEach((d) => { downNow[d.number] = d; });
-      Object.keys(downNow).forEach((num) => {
-        if (!open[num]) open[num] = { number: num, name: downNow[num].name || names[num] || "", status: downNow[num].status, from: entry.at, to: null };
-      });
-      Object.keys(open).forEach((num) => {
-        if (!downNow[num]) { open[num].to = entry.at; incidents.push(open[num]); delete open[num]; }
-      });
-    });
-    Object.keys(open).forEach((num) => incidents.push(open[num]));   // ещё не восстановился
+    const { incidents, blips } = trunkIncidents(inDay, names);
     return {
       at: last.at, total: last.total || 0,
       downNow: last.error ? null : (last.down || []).map((d) => ({ number: d.number, name: d.name || names[d.number] || "", status: d.status })),
       error: last.error || null,
       checks24: inDay.filter((x) => !x.error).length,
       errors24: inDay.filter((x) => x.error).length,
-      incidents: incidents.sort((a, b) => a.from - b.from).slice(0, 30),
+      incidents: incidents.sort((a, b) => a.from - b.from).slice(0, 30), blips,
+      everyMin: 1, minChecks: TRUNK_MIN_CHECKS,
     };
   })();
   const r = (st.recons && st.recons.length) ? st.recons[st.recons.length - 1] : null;

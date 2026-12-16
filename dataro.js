@@ -101,7 +101,7 @@ function mount(deps) {
       "GET /data-api/amo/<путь>?<параметры>": "живой amoCRM: GET /api/v4/<путь> (leads, contacts, events, notes, tasks, users, leads/pipelines, …) через общий лимитер в низкой очереди",
       "GET /data-api/sms/balance | /data-api/sms/status?id=<sms_id> | /data-api/sms/log?limit=500": "SMS.ru",
       "GET /data-api/pbx/calls?from=ГГГГ-ММ-ДД&to=ГГГГ-ММ-ДД": "OnlinePBX: история звонков (сырые записи)",
-      "GET /data-api/pbx/trunks": "состояние номеров АТС (журнал проверок раз в 10 минут)",
+      "GET /data-api/pbx/trunks": "состояние номеров АТС (журнал проверок раз в минуту, до 16.12.2026 — раз в 10 минут; сбой = 2 проверки подряд без связи)",
       "POST /data-api/direct/<сервис>": "Яндекс.Директ API v5: reports — целиком; остальные сервисы — только {\"method\":\"get\"}",
       "GET /data-api/sheets | /data-api/sheets/<имя>/tabs | /data-api/sheets/<имя>/csv?gid=<gid>": "опубликованные Google-таблицы без финансов",
       "GET /data-api/wazzup/channels": "Wazzup: каналы (WhatsApp, Telegram, MAX, VK, Instagram) — сообщений, входящих/исходящих, чатов, первое и последнее",
@@ -206,7 +206,7 @@ function mount(deps) {
   app.get("/data-api/pbx/trunks", auth, (req, res) => {
     if (!quota(req, res, "pbx")) return;
     const st = readJson(PHONETEST_STORE, {});
-    res.json({ ok: true, names: st.trunkNames || {}, log: (st.trunkLog || []).slice(-300) });
+    res.json({ ok: true, names: st.trunkNames || {}, log: (st.trunkLog || []).slice(-2880) });
     log(req.roWho, "pbx", "trunks", 200, 0);
   });
 

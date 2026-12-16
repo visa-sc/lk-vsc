@@ -6865,6 +6865,9 @@
             if (errParts.length) topDetails.push({ title: "ошибки сверки:", items: errParts, color: "#a12b3c" });
             if (miss.length) topDetails.push({ title: "не нашлись в amoCRM:", items: miss.slice(0, 15).concat(miss.length > 15 ? ["…и ещё " + (miss.length - 15)] : []), color: "#a12b3c" });
             if (trBad && trTop && trTop.bits.length) topDetails.push({ title: "теряли регистрацию в АТС:", items: trTop.bits, color: trTop.down ? "#a12b3c" : "#8a6d0b" });
+            // С 16.12.2026 АТС опрашивается раз в минуту; сбой — 2 проверки подряд без связи,
+            // одиночные пропуски (перерегистрация на секунды) только считаем.
+            if (j.trunks && j.trunks.everyMin) topDetails.push({ title: "как считаем номера АТС:", items: ["проверка раз в минуту; сбой — номер не на связи 2 минуты подряд и дольше" + (j.trunks.blips ? "; секундных перерегистраций за сутки: " + j.trunks.blips + " (не сбой)" : "")], color: "#8a8f9c" });
             // Тестовые номера Андрея и Петрова сервер уже посчитал найденными (05.10.2026):
             // их пропажа — не проблема, просто показываем, что тест был.
             if ((L.testPhones || []).length) topDetails.push({ title: "тестовые номера, не считаются:", items: L.testPhones.map(escapeHtml), color: "#8a8f9c" });
