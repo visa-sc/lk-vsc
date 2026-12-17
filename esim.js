@@ -5563,9 +5563,13 @@ function mount(app, opts) {
     return "left";
   }
 
+  // 17.12.2026 (Андрей): промокод действует на пакеты от MIN_PAY_RUB (100 ₽). Раньше письмо по пакету за 69 ₽
+  // обещало «выйдет в 62 ₽», а сайт код не принимал. Теперь по дешёвому пакету — просто «вернуться к заказу»,
+  // а код дарим на следующую покупку от 100 ₽.
+  const abandonCheap = (o) => Number(o.priceRub || 0) > 0 && Number(o.priceRub) < MIN_PAY_RUB;
   function abandonLink(o) {
     return (o.base || BASE_URL) + "/esim?p=" + encodeURIComponent(o.productId) +
-      "&promo=" + ABANDON_PROMO + "&utm_source=voyo_letter&utm_medium=email&utm_campaign=esim_abandon";
+      (abandonCheap(o) ? "" : "&promo=" + ABANDON_PROMO) + "&utm_source=voyo_letter&utm_medium=email&utm_campaign=esim_abandon";
   }
 
   function abandonLetter(o, why) {
@@ -5578,6 +5582,7 @@ function mount(app, opts) {
         : "Пакет выбран, но оплата так и не прошла. Заказ мы сохранили — вернуться к нему можно в один клик.");
     const price = o.priceRub ? String(o.priceRub) + " ₽" : "";
     const disc = o.priceRub ? String(Math.round(o.priceRub * 0.9)) + " ₽" : "";
+    if (abandonCheap(o)) return abandonLetterCheap(o, title, lead, link, price);
     return {
       subject: "VOYO mobile: завершите оплату — дарим промокод на 10%",
       html: '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:520px;margin:0 auto;color:#16202e">' +
@@ -5601,6 +5606,34 @@ function mount(app, opts) {
       text: title + "\n\n" + (o.label || "eSIM") + (price ? " · " + price : "") + "\n" + lead +
         "\n\nПромокод на −10%: " + ABANDON_PROMO + " (разовый" + (disc ? ", пакет выйдет в " + disc : "") + ")" +
         "\nОплатить: " + link +
+        "\n\nЕсли возникли сложности, напишите нам: Telegram-бот " + HELP_TG + " или ответьте на это письмо",
+    };
+  }
+
+  function abandonLetterCheap(o, title, lead, link, price) {
+    const min = String(MIN_PAY_RUB) + " ₽";
+    return {
+      subject: "VOYO mobile: завершите оплату eSIM",
+      html: '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:520px;margin:0 auto;color:#16202e">' +
+        '<p style="font-size:19px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px">' + esc(title) + '</p>' +
+        '<p style="color:#8b93a5;font-size:14px;line-height:1.6;margin:0 0 14px">' + esc(o.label || "eSIM") +
+        (price ? ' · ' + price : '') + '</p>' +
+        '<p style="font-size:14.5px;line-height:1.6;margin:0 0 18px">' + esc(lead) + '</p>' +
+        '<p style="margin:0 0 20px"><a href="' + link + '" style="display:inline-block;background:#3589bd;color:#fff;' +
+        'text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:12px">Вернуться к оплате' + (price ? ' · ' + price : '') + '</a></p>' +
+        '<div style="background:#f2f8fc;border:1px solid #d9e9f4;border-radius:14px;padding:16px 18px;margin:0 0 18px">' +
+        '<p style="font-size:14.5px;line-height:1.6;margin:0 0 8px">А это подарок на следующую поездку: промокод <b>−10%</b> на любой пакет от ' + min + ':</p>' +
+        '<p style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;font-weight:700;' +
+        'letter-spacing:.06em;margin:0 0 8px;color:#16202e">' + esc(ABANDON_PROMO) + '</p>' +
+        '<p style="font-size:13px;color:#6b748a;line-height:1.55;margin:0">Разовый. Введите его при оплате пакета от ' + min + '.</p></div>' +
+        '<p style="font-size:13.5px;line-height:1.6;color:#3a4356;margin:0 0 14px">Оплата картой российского банка или по СБП, ' +
+        'QR-код придёт сразу после оплаты. Интернет включится за минуту.</p>' +
+        '<p style="font-size:13.5px;line-height:1.6;color:#3a4356;margin:0 0 6px">Если возникли сложности — напишите нам, поможем: ' +
+        '<a href="' + HELP_TG + '" style="color:#3589bd;font-weight:600">Telegram-бот</a> или ответьте на это письмо</p>' +
+        '<p style="font-size:12px;color:#a6adbd;margin:18px 0 0">VOYO mobile · интернет в поездке</p></div>',
+      text: title + "\n\n" + (o.label || "eSIM") + (price ? " · " + price : "") + "\n" + lead +
+        "\n\nВернуться к оплате: " + link +
+        "\n\nПодарок на следующую поездку: промокод " + ABANDON_PROMO + " (−10%, разовый) на любой пакет от " + min + "." +
         "\n\nЕсли возникли сложности, напишите нам: Telegram-бот " + HELP_TG + " или ответьте на это письмо",
     };
   }
