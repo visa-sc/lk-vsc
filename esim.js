@@ -6799,8 +6799,8 @@ function mount(app, opts) {
       tokensUsd: r2(tokensUsd), giftsN: gifts.length, giftsUsd: r2(gifts.reduce((a, o) => a + Number(o.costUsd || 0), 0)),
       backN: back.length, backUsd: r2(back.reduce((a, o) => a + Number(o.supplierRefund.refundedUsd || o.costUsd || 0), 0)),
       cardWait: allOrders.filter((o) => o.cardRefund && !o.cardRefund.doneAt).length,
-      spentUsd: r2(tokensUsd + gifts.reduce((a, o) => a + Number(o.costUsd || 0), 0)),
-      spentRub: Math.round((tokensUsd + gifts.reduce((a, o) => a + Number(o.costUsd || 0), 0)) * (rate || 0)) };
+      // 17.12.2026 (Андрей): замены уже в себестоимости и прибыли — в расход поддержки второй раз не берём
+      spentUsd: r2(tokensUsd), spentRub: Math.round(tokensUsd * (rate || 0)) };
   }
 
   // Обращения из чата — чтобы их было видно не только в почте (23.09.2026).
