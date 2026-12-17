@@ -177,6 +177,15 @@
   .cfg.old #fDays{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;min-width:0;}
   .cfg.old #fDays::-webkit-scrollbar{display:none;}
   .cfg.old #fDays .fchip{flex:none;white-space:nowrap;}
+  /* 17.12.2026: на телефоне фильтры занимали больше экрана — каждая группа одной строкой с прокруткой вбок */
+  @media (max-width:600px){
+    .cfg{overflow:hidden;padding:13px 0 13px 14px;}
+    .cfg .frow{flex-direction:column;align-items:stretch;gap:7px;flex-wrap:nowrap;}
+    .cfg .fl{min-width:0;}
+    .cfg .fchips{position:relative;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-right:14px;}
+    .cfg .fchips::-webkit-scrollbar{display:none;}
+    .cfg .fchip{flex:none;white-space:nowrap;}
+  }
 
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:16px;}
   .pk{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:18px 20px;box-shadow:var(--sh);
@@ -1084,6 +1093,7 @@
     cfg.classList.toggle("old", AB === "old");
     if(AB === "old"){ renderCfgOld(list); return; }
     var fd=document.getElementById("fDays"), fg=document.getElementById("fGb");
+    var sl1=fd.scrollLeft, sl2=fg.scrollLeft;   // строки фильтров на телефоне листаются вбок — не сбрасывать при выборе
     fd.innerHTML=""; fg.innerHTML="";
     chip(fd, "Любой срок", !selDays, true, function(){ selDays=null; renderPacks(true); });
     DAY_SEL.forEach(function(o){
@@ -1119,6 +1129,15 @@
       var avail = list.some(function(p){ return fitGb(p,key) && fitDays(p,selDays); });
       chip(fg, o.t, sameSel(selGb,key), avail, function(){ selGb=key; renderPacks(true); });
     });
+    keepChipInView(fd, sl1); keepChipInView(fg, sl2);
+  }
+  // выбранный вариант всегда виден в строке фильтра (на компьютере строки не листаются — ничего не меняется)
+  function keepChipInView(host, sl){
+    if(host.scrollWidth <= host.clientWidth) return;
+    host.scrollLeft = sl || 0;
+    var on = host.querySelector(".fchip.on"); if(!on) return;
+    if(on.offsetLeft < host.scrollLeft) host.scrollLeft = Math.max(0, on.offsetLeft - 14);
+    else if(on.offsetLeft + on.offsetWidth > host.scrollLeft + host.clientWidth) host.scrollLeft = on.offsetLeft + on.offsetWidth - host.clientWidth + 14;
   }
 
   function renderPacks(keepScroll){
