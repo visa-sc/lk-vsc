@@ -5566,7 +5566,19 @@ function mount(app, opts) {
   // 17.12.2026 (Андрей): промокод действует на пакеты от MIN_PAY_RUB (100 ₽). Раньше письмо по пакету за 69 ₽
   // обещало «выйдет в 62 ₽», а сайт код не принимал. Теперь по дешёвому пакету — просто «вернуться к заказу»,
   // а код дарим на следующую покупку от 100 ₽.
-  const abandonCheap = (o) => Number(o.priceRub || 0) > 0 && Number(o.priceRub) < MIN_PAY_RUB;
+  // o._promoRub — сколько клиент заплатит с промокодом, посчитано тем же расчётом, что и на сайте
+  // (пол 100 ₽ и пол по себестоимости). 0 — код к этому пакету не применится: письмо без скидки к заказу.
+  const abandonCheap = (o) => (Number(o.priceRub || 0) > 0 && Number(o.priceRub) < MIN_PAY_RUB) || o._promoRub === 0;
+  async function abandonPromoRub(o) {
+    try {
+      const [cat, rate] = await Promise.all([getCatalog(false), usdRate()]);
+      const found = findProduct(cat, String(o.productId || ""));
+      if (!found || !(Number(o.priceRub) > 0)) return null;
+      const calc = priceWithDiscounts({ listPrice: Number(o.priceRub), costRub: costFor(found.item, rate),
+        email: o.custKey || o.email || "", promoCode: ABANDON_PROMO, channel: o.tgChatId ? "tg" : "site" });
+      return calc.promoCode && calc.discountRub > 0 ? Number(o.priceRub) - calc.discountRub : 0;
+    } catch (_) { return null; }
+  }
   function abandonLink(o) {
     return (o.base || BASE_URL) + "/esim?p=" + encodeURIComponent(o.productId) +
       (abandonCheap(o) ? "" : "&promo=" + ABANDON_PROMO) + "&utm_source=voyo_letter&utm_medium=email&utm_campaign=esim_abandon";
@@ -5581,7 +5593,8 @@ function mount(app, opts) {
         ? "Страница оплаты закрылась раньше, чем прошёл платёж. Заказ мы сохранили — открыть его можно в один клик."
         : "Пакет выбран, но оплата так и не прошла. Заказ мы сохранили — вернуться к нему можно в один клик.");
     const price = o.priceRub ? String(o.priceRub) + " ₽" : "";
-    const disc = o.priceRub ? String(Math.round(o.priceRub * 0.9)) + " ₽" : "";
+    const disc = o._promoRub > 0 ? String(o._promoRub) + " ₽"
+      : o.priceRub ? String(Math.max(MIN_PAY_RUB, Math.round(o.priceRub * 0.9))) + " ₽" : "";
     if (abandonCheap(o)) return abandonLetterCheap(o, title, lead, link, price);
     return {
       subject: "VOYO mobile: завершите оплату — дарим промокод на 10%",
@@ -5597,7 +5610,7 @@ function mount(app, opts) {
         '<p style="font-size:13px;color:#6b748a;line-height:1.55;margin:0">Промокод разовый' +
         (disc ? ' — пакет выйдет в ' + disc : '') + '. По кнопке ниже он подставится сам.</p></div>' +
         '<p style="margin:0 0 18px"><a href="' + link + '" style="display:inline-block;background:#3589bd;color:#fff;' +
-        'text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:12px">Оплатить со скидкой 10%</a></p>' +
+        'text-decoration:none;font-weight:700;font-size:15px;padding:13px 22px;border-radius:12px">' + (disc ? 'Оплатить ' + disc : 'Оплатить со скидкой') + '</a></p>' +
         '<p style="font-size:13.5px;line-height:1.6;color:#3a4356;margin:0 0 14px">Оплата картой российского банка или по СБП, ' +
         'QR-код придёт сразу после оплаты. Интернет включится за минуту.</p>' +
         '<p style="font-size:13.5px;line-height:1.6;color:#3a4356;margin:0 0 6px">Если возникли сложности — напишите нам, поможем: ' +
@@ -5710,7 +5723,9 @@ function mount(app, opts) {
           const to = validEmail(o.email) && !ourOwnEmail(o.email) ? o.email : null;
           const key = o.custKey || o.email;
           if (to && !wroteTo.has(key)) {
+            o._promoRub = await abandonPromoRub(o);
             const r = await opts.sendMail(Object.assign({ to }, abandonLetter(o, why))).catch(() => ({ ok: false }));
+            delete o._promoRub;
             o.abandonMail = r && r.ok === false ? -1 : now;
             if (o.abandonMail > 0) { wroteTo.add(key); mails++; }
           } else { o.abandonMail = -1; }
@@ -5920,6 +5935,7 @@ function mount(app, opts) {
       try { const r = await tbank.getState(o.paymentId, o.terminal); st = (r && r.Status) || null; } catch (_) {}
       const why = bankWhy(st);
       const only = String(req.query.only || "");
+      o._promoRub = await abandonPromoRub(o);
       const a1 = only === "admin" ? null
         : await opts.sendMail(Object.assign({ to: req.query.test }, abandonLetter(o, why)));
       const a2 = only === "client" ? null
