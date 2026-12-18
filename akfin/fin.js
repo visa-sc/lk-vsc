@@ -153,8 +153,11 @@ function buildXlsx(entries) {
     + sheets.map((s, i) => '<Relationship Id="rId' + (i + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>').join("")
     + '<Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
     + '</Relationships>', "utf8"));
-  // Палитра снята пипеткой с «Личные финансы.numbers»: шапка и правые колонки —
-  // бирюзовые #00FFFF, «Наименование» — серая #BFBFBF, суммы — белые; всё в тонкой рамке.
+  // ПАЛИТРА С 18.12.2026 — простая мятно-серая (Андрей: «подбери мятные светло-серые, я перекрашу
+  // свою таблицу в эти цвета и больше не переделываем»). Подгонку под старые цвета его таблицы
+  // бросили: она каждый раз расходилась. Теперь он красит основную таблицу копией стиля из выгрузки.
+  // Шапка и колонки Категория/Банк — мята #CDEFDF, полоса дней — светлая мята #E6F6EE,
+  // ячейка с номером дня — белая, «Наименование» — светло-серая #EBEBEB, суммы — белые.
   zip.addFile("xl/styles.xml", Buffer.from('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
     // Шрифт снят с «Личные финансы.numbers»: Helvetica 10 (день/шапка — Helvetica-Bold),
@@ -164,17 +167,17 @@ function buildXlsx(entries) {
     // копировании строк читает bgColor — с indexed=64 (системный) он давал ЧЁРНЫЕ ячейки.
     // Палитра ОТКАЛИБРОВАНА под импорт Numbers (19.08.2026): hex подобраны так,
     // чтобы ПОСЛЕ импорта совпадать с реальной таблицей Андрея до единиц:
-    // 11FFF8 → бирюза шапки/категорий, 7AFCF4 → полоса дней, FEFEFE → день —
+    // (история: 11FFF8 → бирюза шапки/категорий, 7AFCF4 → полоса дней, FEFEFE → день —
     // РОВНО те hex, которыми сам Numbers экспортирует таблицу Андрея в xlsx
     // sRGB-значения: Numbers конвертирует цвета через профиль при импорте.
     + '<fills count="9"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFE061"/><bgColor rgb="FFFFE061"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/><bgColor rgb="FFFFC7CE"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FF11FFF8"/><bgColor rgb="FF11FFF8"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFBFBFBF"/><bgColor rgb="FFBFBFBF"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FF7AFCF4"/><bgColor rgb="FF7AFCF4"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFFEFEFE"/><bgColor rgb="FFFEFEFE"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFC6EFCE"/><bgColor rgb="FFC6EFCE"/></patternFill></fill></fills>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFCDEFDF"/><bgColor rgb="FFCDEFDF"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFEBEBEB"/><bgColor rgb="FFEBEBEB"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFE6F6EE"/><bgColor rgb="FFE6F6EE"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor rgb="FFFFFFFF"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFA6E3B8"/><bgColor rgb="FFA6E3B8"/></patternFill></fill></fills>'
     + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
     + '<border><left style="thin"><color rgb="FFD9D9D9"/></left><right style="thin"><color rgb="FFD9D9D9"/></right>'
     + '<top style="thin"><color rgb="FFD9D9D9"/></top><bottom style="thin"><color rgb="FFD9D9D9"/></bottom><diagonal/></border></borders>'
@@ -516,9 +519,9 @@ function mount(app, deps) {
   // цвета не искажаются (Excel при копировании подменял бирюзу и жёлтый).
   function buildRowsHtml(entries) {
     const C = {
-      dayNum: "#FEFEFE", dayCont: "#7AFCF4", name: "#BFBFBF",
-      yellow: "#FFE061", red: "#FFC7CE", green: "#C6EFCE",
-      sum: "#FFFFFF", cat: "#11FFF8",
+      dayNum: "#FFFFFF", dayCont: "#E6F6EE", name: "#EBEBEB",
+      yellow: "#FFE061", red: "#FFC7CE", green: "#A6E3B8",
+      sum: "#FFFFFF", cat: "#CDEFDF",
     };
     const esc = (s) => xmlEsc(s);
     const F = "font-family:Helvetica;font-size:10pt;";
