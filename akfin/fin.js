@@ -156,7 +156,8 @@ function buildXlsx(entries) {
   // ПАЛИТРА С 18.12.2026 — простая мятно-серая (Андрей: «подбери мятные светло-серые, я перекрашу
   // свою таблицу в эти цвета и больше не переделываем»). Подгонку под старые цвета его таблицы
   // бросили: она каждый раз расходилась. Теперь он красит основную таблицу копией стиля из выгрузки.
-  // Шапка и колонки Категория/Банк — мята #CDEFDF, полоса дней — светлая мята #E6F6EE,
+  // 18.12 (позже в тот же день): мяту заменили на ТИФФАНИ по просьбе Андрея — шапка и
+  // колонки Категория/Банк #81D8D0 (Tiffany Blue), полоса дней — светлый тиффани #C9EEEA,
   // ячейка с номером дня — белая, «Наименование» — светло-серая #EBEBEB, суммы — белые.
   zip.addFile("xl/styles.xml", Buffer.from('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
@@ -173,9 +174,9 @@ function buildXlsx(entries) {
     + '<fills count="9"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFE061"/><bgColor rgb="FFFFE061"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/><bgColor rgb="FFFFC7CE"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFCDEFDF"/><bgColor rgb="FFCDEFDF"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FF81D8D0"/><bgColor rgb="FF81D8D0"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFEBEBEB"/><bgColor rgb="FFEBEBEB"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFE6F6EE"/><bgColor rgb="FFE6F6EE"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFC9EEEA"/><bgColor rgb="FFC9EEEA"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor rgb="FFFFFFFF"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFA6E3B8"/><bgColor rgb="FFA6E3B8"/></patternFill></fill></fills>'
     + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
@@ -519,9 +520,9 @@ function mount(app, deps) {
   // цвета не искажаются (Excel при копировании подменял бирюзу и жёлтый).
   function buildRowsHtml(entries) {
     const C = {
-      dayNum: "#FFFFFF", dayCont: "#E6F6EE", name: "#EBEBEB",
+      dayNum: "#FFFFFF", dayCont: "#C9EEEA", name: "#EBEBEB",
       yellow: "#FFE061", red: "#FFC7CE", green: "#A6E3B8",
-      sum: "#FFFFFF", cat: "#CDEFDF",
+      sum: "#FFFFFF", cat: "#81D8D0",
     };
     const esc = (s) => xmlEsc(s);
     const F = "font-family:Helvetica;font-size:10pt;";
