@@ -158,7 +158,7 @@ function buildXlsx(entries) {
   // бросили: она каждый раз расходилась. Теперь он красит основную таблицу копией стиля из выгрузки.
   // 18.12 ИТОГ: одна бирюза #35FFF9 на всё цветное (шапка, полоса дней, Категория, Банк) —
   // это #11FFF8 правой колонки, по просьбе Андрея «чуть-чуть бледнее» (15% к белому);
-  // «Наименование» — #EEEEEE (F3F3F3 при копировании в таблицу Андрея становился белым).
+  // «Наименование» — #DDDDDD (F3F3F3 и EEEEEE при копировании в таблицу Андрея выглядели белыми).
   // оттенок правой колонки, совпадающий с таблицей Андрея (тиффани он отверг).
   // ячейка с номером дня — белая, «Наименование» — светло-серая #EBEBEB, суммы — белые.
   zip.addFile("xl/styles.xml", Buffer.from('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -177,7 +177,7 @@ function buildXlsx(entries) {
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFE061"/><bgColor rgb="FFFFE061"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/><bgColor rgb="FFFFC7CE"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FF35FFF9"/><bgColor rgb="FF35FFF9"/></patternFill></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFEEEEEE"/><bgColor rgb="FFEEEEEE"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFDDDDDD"/><bgColor rgb="FFDDDDDD"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FF35FFF9"/><bgColor rgb="FF35FFF9"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor rgb="FFFFFFFF"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFA6E3B8"/><bgColor rgb="FFA6E3B8"/></patternFill></fill></fills>'
@@ -522,7 +522,7 @@ function mount(app, deps) {
   // цвета не искажаются (Excel при копировании подменял бирюзу и жёлтый).
   function buildRowsHtml(entries) {
     const C = {
-      dayNum: "#FFFFFF", dayCont: "#35FFF9", name: "#EEEEEE",
+      dayNum: "#FFFFFF", dayCont: "#35FFF9", name: "#DDDDDD",
       yellow: "#FFE061", red: "#FFC7CE", green: "#A6E3B8",
       sum: "#FFFFFF", cat: "#35FFF9",
     };
